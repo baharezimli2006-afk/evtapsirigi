@@ -1,0 +1,6 @@
+{
+  "name": "EduTrack",
+  "description": "Müəllim, şagird və valideynlər üçün rəqəmsal təhsil və sinif idarəetmə platforması",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,294 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile with immutable role and optional role-specific metadata",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "fullName": { "type": "string", "description": "Display full name" },
+        "email": { "type": "string", "description": "Private email PII" },
+        "role": { "type": "string", "enum": ["TEACHER", "STUDENT", "PARENT"] },
+        "teacherCode": { "type": "string", "description": "Verification code required for TEACHER registration" },
+        "subject": { "type": "string", "description": "Primary teaching subject" },
+        "gradeLevel": { "type": "string", "description": "Grade level" },
+        "studentLinkCode": { "type": "string", "description": "Unique student code for parent linking" },
+        "linkedStudentId": { "type": "string", "description": "Linked child UID for PARENT" },
+        "linkedStudentName": { "type": "string", "description": "Linked child display name for PARENT" },
+        "notificationsEnabled": { "type": "boolean" },
+        "darkModeEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "fullName", "email", "role", "notificationsEnabled", "darkModeEnabled", "createdAt", "updatedAt"]
+    },
+    "StudentLink": {
+      "title": "StudentLink",
+      "description": "Secure parent-student linking registry keyed by student link code",
+      "type": "object",
+      "properties": {
+        "linkCode": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "gradeLevel": { "type": "string" },
+        "parentIds": { "type": "array" },
+        "classIds": { "type": "array" },
+        "submissionIds": { "type": "array" },
+        "attemptIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["linkCode", "studentId", "studentName", "gradeLevel", "parentIds", "classIds", "submissionIds", "attemptIds", "createdAt", "updatedAt"]
+    },
+    "ClassInvite": {
+      "title": "ClassInvite",
+      "description": "Classroom join code lookup document",
+      "type": "object",
+      "properties": {
+        "joinCode": { "type": "string" },
+        "classId": { "type": "string" },
+        "className": { "type": "string" },
+        "subject": { "type": "string" },
+        "gradeLevel": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["joinCode", "classId", "className", "subject", "gradeLevel", "teacherId", "teacherName", "createdAt", "updatedAt"]
+    },
+    "Classroom": {
+      "title": "Classroom",
+      "description": "Teacher-managed classroom with enrolled students, parents, and lesson count",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "gradeLevel": { "type": "string" },
+        "subject": { "type": "string" },
+        "joinCode": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "lessonCount": { "type": "integer" },
+        "studentIds": { "type": "array" },
+        "parentIds": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "studentNames": { "type": "object" },
+        "assignmentIds": { "type": "array" },
+        "quizIds": { "type": "array" },
+        "lessonIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "gradeLevel", "subject", "joinCode", "teacherId", "teacherName", "lessonCount", "studentIds", "parentIds", "memberUids", "studentNames", "assignmentIds", "quizIds", "lessonIds", "createdAt", "updatedAt"]
+    },
+    "Lesson": {
+      "title": "Lesson",
+      "description": "Numbered classroom lesson record for tracking 5-lesson review cycles",
+      "type": "object",
+      "properties": {
+        "classId": { "type": "string" },
+        "className": { "type": "string" },
+        "subject": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "lessonNumber": { "type": "integer" },
+        "title": { "type": "string" },
+        "topic": { "type": "string" },
+        "notes": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["classId", "className", "subject", "teacherId", "lessonNumber", "title", "topic", "notes", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Assignment": {
+      "title": "Assignment",
+      "description": "Teacher-created assignment for a specific classroom",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "classId": { "type": "string" },
+        "className": { "type": "string" },
+        "topic": { "type": "string" },
+        "description": { "type": "string" },
+        "assignmentType": { "type": "string" },
+        "dueAtMillis": { "type": "integer" },
+        "maxScore": { "type": "integer" },
+        "rubric": { "type": "string" },
+        "allowLateSubmission": { "type": "boolean" },
+        "attachmentName": { "type": "string" },
+        "attachmentSummary": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subject", "classId", "className", "topic", "description", "assignmentType", "dueAtMillis", "maxScore", "rubric", "allowLateSubmission", "teacherId", "teacherName", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "Student assignment submission with grading, feedback, and revision history",
+      "type": "object",
+      "properties": {
+        "assignmentId": { "type": "string" },
+        "assignmentTitle": { "type": "string" },
+        "subject": { "type": "string" },
+        "classId": { "type": "string" },
+        "className": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "parentIds": { "type": "array" },
+        "textAnswer": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "attachmentMimeType": { "type": "string" },
+        "attachmentSizeBytes": { "type": "integer" },
+        "attachmentPreview": { "type": "string" },
+        "status": { "type": "string", "enum": ["SUBMITTED", "GRADED", "RETURNED", "RESUBMITTED"] },
+        "late": { "type": "boolean" },
+        "score": { "type": "integer" },
+        "maxScore": { "type": "integer" },
+        "feedback": { "type": "string" },
+        "revisionHistory": { "type": "array" },
+        "submittedAtMillis": { "type": "integer" },
+        "gradedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assignmentId", "assignmentTitle", "subject", "classId", "className", "teacherId", "studentId", "studentName", "parentIds", "textAnswer", "status", "late", "maxScore", "revisionHistory", "submittedAtMillis", "createdAt", "updatedAt"]
+    },
+    "Quiz": {
+      "title": "Quiz",
+      "description": "5-lesson review quiz with questions without answer keys",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "classId": { "type": "string" },
+        "className": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "lessonRange": { "type": "string" },
+        "timeLimitMinutes": { "type": "integer" },
+        "maxScore": { "type": "integer" },
+        "startAtMillis": { "type": "integer" },
+        "endAtMillis": { "type": "integer" },
+        "showResultsMode": { "type": "string" },
+        "published": { "type": "boolean" },
+        "questions": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "allowedRetryStudentIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subject", "classId", "className", "teacherId", "teacherName", "lessonRange", "timeLimitMinutes", "maxScore", "startAtMillis", "endAtMillis", "showResultsMode", "published", "questions", "memberUids", "allowedRetryStudentIds", "createdAt", "updatedAt"]
+    },
+    "QuizKey": {
+      "title": "QuizKey",
+      "description": "Protected answer key released to student only after submitting attempt",
+      "type": "object",
+      "properties": {
+        "quizId": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "answers": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["quizId", "teacherId", "answers", "createdAt", "updatedAt"]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Student quiz attempt with answers, topic breakdown, and scores",
+      "type": "object",
+      "properties": {
+        "quizId": { "type": "string" },
+        "quizTitle": { "type": "string" },
+        "subject": { "type": "string" },
+        "classId": { "type": "string" },
+        "className": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "parentIds": { "type": "array" },
+        "answers": { "type": "array" },
+        "topicScores": { "type": "object" },
+        "autoScore": { "type": "integer" },
+        "openScore": { "type": "integer" },
+        "totalScore": { "type": "integer" },
+        "maxScore": { "type": "integer" },
+        "percentage": { "type": "integer" },
+        "status": { "type": "string", "enum": ["SUBMITTED", "AUTO_GRADED", "PENDING_OPEN_GRADE", "FULLY_GRADED"] },
+        "attemptNumber": { "type": "integer" },
+        "startedAtMillis": { "type": "integer" },
+        "submittedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["quizId", "quizTitle", "subject", "classId", "className", "teacherId", "studentId", "studentName", "parentIds", "answers", "topicScores", "autoScore", "openScore", "totalScore", "maxScore", "percentage", "status", "attemptNumber", "startedAtMillis", "submittedAtMillis", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Targeted user notification item",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "type": { "type": "string" },
+        "relatedId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "senderId", "title", "message", "type", "relatedId", "read", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles isolated per user UID"
+    },
+    "/student_links/{linkCode}": {
+      "schema": { "$ref": "#/entities/StudentLink" },
+      "description": "Parent-student linking codes"
+    },
+    "/class_invites/{joinCode}": {
+      "schema": { "$ref": "#/entities/ClassInvite" },
+      "description": "Classroom join code lookup"
+    },
+    "/classrooms/{classId}": {
+      "schema": { "$ref": "#/entities/Classroom" },
+      "description": "Classrooms with teacher, enrolled students, and linked parents"
+    },
+    "/lessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/Lesson" },
+      "description": "Logged classroom lessons for 5-lesson cycle tracking"
+    },
+    "/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/Assignment" },
+      "description": "Classroom assignments"
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/Submission" },
+      "description": "Student assignment submissions"
+    },
+    "/quizzes/{quizId}": {
+      "schema": { "$ref": "#/entities/Quiz" },
+      "description": "5-lesson review quizzes"
+    },
+    "/quiz_keys/{quizId}": {
+      "schema": { "$ref": "#/entities/QuizKey" },
+      "description": "Protected quiz answer keys"
+    },
+    "/quiz_attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttempt" },
+      "description": "Student quiz attempts and topic mastery scores"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "In-app notifications per recipient"
+    }
+  }
+}
