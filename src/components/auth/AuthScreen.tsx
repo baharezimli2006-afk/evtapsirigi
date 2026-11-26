@@ -1,20 +1,90 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowRight,
   Award,
   BookOpen,
   CheckCircle2,
+  Clipboard,
   GraduationCap,
+  Settings2,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { useEduTrack } from '../../context/EduTrackContext';
-import { firebaseMissingVars, isFirebaseConfigured } from '../../lib/firebase';
+import {
+  clearRuntimeFirebaseConfig,
+  DEFAULT_DATABASE_ID,
+  isFirebaseConfigured,
+  isFirebaseFromRuntimeStorage,
+  parseFirebaseConfigSnippet,
+  saveRuntimeFirebaseConfig,
+} from '../../lib/firebase';
 import type { UserRole } from '../../types/models';
+import { Modal } from '../ui/Common';
 
 export const AuthScreen: React.FC = () => {
   const { loginWithGoogle, enterDemoMode, isBusy, errorMessage, clearMessages } = useEduTrack();
+
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [snippet, setSnippet] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [authDomain, setAuthDomain] = useState('gen-lang-client-0032998276.firebaseapp.com');
+  const [projectId, setProjectId] = useState('gen-lang-client-0032998276');
+  const [storageBucket, setStorageBucket] = useState('gen-lang-client-0032998276.firebasestorage.app');
+  const [messagingSenderId, setMessagingSenderId] = useState('799480613510');
+  const [appId, setAppId] = useState('');
+  const [setupError, setSetupError] = useState<string | null>(null);
+  const [copiedVercelEnv, setCopiedVercelEnv] = useState(false);
+
+  const handleSnippetChange = (val: string) => {
+    setSnippet(val);
+    const parsed = parseFirebaseConfigSnippet(val);
+    if (parsed.apiKey) setApiKey(parsed.apiKey);
+    if (parsed.authDomain) setAuthDomain(parsed.authDomain);
+    if (parsed.projectId) setProjectId(parsed.projectId);
+    if (parsed.storageBucket) setStorageBucket(parsed.storageBucket);
+    if (parsed.messagingSenderId) setMessagingSenderId(parsed.messagingSenderId);
+    if (parsed.appId) setAppId(parsed.appId);
+  };
+
+  const handleSaveRuntimeConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSetupError(null);
+    try {
+      saveRuntimeFirebaseConfig({
+        apiKey,
+        authDomain,
+        projectId,
+        storageBucket,
+        messagingSenderId,
+        appId,
+        databaseId: DEFAULT_DATABASE_ID,
+      });
+    } catch (err) {
+      setSetupError((err as Error).message);
+    }
+  };
+
+  const handleCopyVercelEnv = async () => {
+    const text = [
+      `VITE_FIREBASE_API_KEY=${apiKey || 'BURAYA_API_KEY_YAZIN'}`,
+      `VITE_FIREBASE_AUTH_DOMAIN=${authDomain}`,
+      `VITE_FIREBASE_PROJECT_ID=${projectId}`,
+      `VITE_FIREBASE_STORAGE_BUCKET=${storageBucket}`,
+      `VITE_FIREBASE_MESSAGING_SENDER_ID=${messagingSenderId}`,
+      `VITE_FIREBASE_APP_ID=${appId || 'BURAYA_WEB_APP_ID_YAZIN'}`,
+      `VITE_FIREBASE_DATABASE_ID=${DEFAULT_DATABASE_ID}`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedVercelEnv(true);
+      window.setTimeout(() => setCopiedVercelEnv(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const demoCards: Array<{
     role: UserRole;
@@ -70,9 +140,21 @@ export const AuthScreen: React.FC = () => {
               </p>
             </div>
           </div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white/80 px-3.5 py-1.5 text-xs font-semibold text-blue-700 shadow-xs dark:border-blue-800 dark:bg-slate-900/80 dark:text-blue-300">
-            <ShieldCheck className="h-4 w-4" />
-            Firebase Auth & Firestore Təhlükəsizlik Sistemi
+          <div className="flex flex-wrap items-center gap-2">
+            {isFirebaseFromRuntimeStorage && (
+              <button
+                type="button"
+                onClick={clearRuntimeFirebaseConfig}
+                className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Yerli Firebase Ayarını Sıfırla
+              </button>
+            )}
+            <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white/80 px-3.5 py-1.5 text-xs font-semibold text-blue-700 shadow-xs dark:border-blue-800 dark:bg-slate-900/80 dark:text-blue-300">
+              <ShieldCheck className="h-4 w-4" />
+              {isFirebaseConfigured ? 'Firebase Qoşuludur' : 'Demo & Bulud Dəstəyi'}
+            </div>
           </div>
         </header>
 
@@ -121,34 +203,42 @@ export const AuthScreen: React.FC = () => {
               </div>
             )}
 
-            {!isFirebaseConfigured && (
-              <div className="rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-xs leading-relaxed text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
-                <p className="font-bold">Firebase mühit dəyişənləri hələ əlavə edilməyib:</p>
-                <p className="mt-1">
-                  Canlı Google girişi və Firestore sinxronizasiyası üçün Vercel və ya{' '}
-                  <code className="rounded bg-amber-100 px-1 py-0.5 dark:bg-amber-900">.env.local</code>{' '}
-                  faylında bu dəyişənləri təyin edin: {firebaseMissingVars.join(', ')}. Hələlik
-                  aşağıdakı <strong>İnteraktiv Demo Rejimi</strong> ilə bütün funksiyaları sınaqdan
-                  keçirə bilərsiniz.
-                </p>
-              </div>
-            )}
-
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              <button
-                type="button"
-                disabled={isBusy || !isFirebaseConfigured}
-                onClick={loginWithGoogle}
-                className="inline-flex min-h-12 items-center justify-center gap-3 rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="currentColor"
-                    d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81"
-                  />
-                </svg>
-                {isBusy ? 'Daxil olunur...' : 'Google Hesabı ilə Daxil Ol'}
-              </button>
+              {isFirebaseConfigured ? (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={loginWithGoogle}
+                  className="inline-flex min-h-12 items-center justify-center gap-3 rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700 disabled:opacity-50"
+                >
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="currentColor"
+                      d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81"
+                    />
+                  </svg>
+                  {isBusy ? 'Daxil olunur...' : 'Google Hesabı ilə Daxil Ol'}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => enterDemoMode('TEACHER')}
+                    className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    Platformaya Daxil Ol (Demo)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSetupOpen(true)}
+                    className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-slate-800 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+                  >
+                    <Settings2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                    Canlı Firebase Qoş
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -180,7 +270,7 @@ export const AuthScreen: React.FC = () => {
                 İnteraktiv Demo Rejimi
               </h2>
               <p className="text-sm text-slate-500 dark:text-slate-400">
-                Qeydiyyatsız bütün rolları və real iş məntiqini sınaqdan keçirin
+                Qeydiyyatsız bütün rolları və real iş məntiqini dərhal sınaqdan keçirin
               </p>
             </div>
           </div>
@@ -219,6 +309,116 @@ export const AuthScreen: React.FC = () => {
           </div>
         </section>
       </div>
+
+      {/* In-App Firebase Setup Modal */}
+      <Modal
+        open={setupOpen}
+        onClose={() => setSetupOpen(false)}
+        title="Canlı Firebase Bağlantısı"
+        subtitle="Firebase Console-dan aldığınız Veb konfiqurasiyasını yapışdırın və ya Vercel mühit dəyişənlərini kopyalayın"
+        maxWidthClass="max-w-xl"
+      >
+        <form onSubmit={handleSaveRuntimeConfig} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Firebase `firebaseConfig` kodunu buraya yapışdırın (avtomatik doldurur)
+            </label>
+            <textarea
+              rows={4}
+              value={snippet}
+              onChange={(e) => handleSnippetChange(e.target.value)}
+              placeholder={`const firebaseConfig = {\n  apiKey: "...",\n  authDomain: "...",\n  projectId: "...",\n  appId: "..."\n};`}
+              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                apiKey *
+              </label>
+              <input
+                type="text"
+                required
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder="Firebase Web API Key"
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                appId (Web) *
+              </label>
+              <input
+                type="text"
+                required
+                value={appId}
+                onChange={(e) => setAppId(e.target.value)}
+                placeholder="1:799480613510:web:..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                projectId *
+              </label>
+              <input
+                type="text"
+                required
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                authDomain *
+              </label>
+              <input
+                type="text"
+                required
+                value={authDomain}
+                onChange={(e) => setAuthDomain(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+          </div>
+
+          {setupError && (
+            <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 dark:bg-red-950/60 dark:text-red-300">
+              {setupError}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={handleCopyVercelEnv}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+            >
+              <Clipboard className="h-3.5 w-3.5" />
+              {copiedVercelEnv ? 'Vercel .env kopyalandı!' : 'Vercel üçün .env kopyala'}
+            </button>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setSetupOpen(false)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+              >
+                Bağla
+              </button>
+              <button
+                type="submit"
+                className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
+              >
+                Qoş və Aktivləşdir
+              </button>
+            </div>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };
