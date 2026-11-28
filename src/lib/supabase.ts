@@ -8,9 +8,12 @@ export interface SupabaseConfigInput {
   anonKey: string;
 }
 
+function cleanValue(value?: string): string {
+  return (value || '').trim().replace(/^["']|["']$/g, '');
+}
+
 function isPlaceholder(value?: string): boolean {
-  if (!value) return true;
-  const trimmed = value.trim();
+  const trimmed = cleanValue(value);
   if (!trimmed) return true;
   const lower = trimmed.toLowerCase();
   return (
@@ -23,8 +26,10 @@ function isPlaceholder(value?: string): boolean {
 }
 
 export function isServiceRoleJwt(token: string): boolean {
+  const trimmed = cleanValue(token);
+  if (trimmed.toLowerCase().startsWith('sb_secret_')) return true;
   try {
-    const parts = token.trim().split('.');
+    const parts = trimmed.split('.');
     if (parts.length !== 3) return false;
     const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
     const json = atob(base64);
@@ -40,14 +45,16 @@ function loadRuntimeConfig(): SupabaseConfigInput | null {
     const raw = localStorage.getItem(RUNTIME_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SupabaseConfigInput>;
-    if (!isPlaceholder(parsed.url) && !isPlaceholder(parsed.anonKey)) {
-      if (isServiceRoleJwt(parsed.anonKey!)) {
+    const cleanUrl = cleanValue(parsed.url).replace(/\/+$/, '');
+    const cleanKey = cleanValue(parsed.anonKey);
+    if (!isPlaceholder(cleanUrl) && !isPlaceholder(cleanKey)) {
+      if (isServiceRoleJwt(cleanKey)) {
         localStorage.removeItem(RUNTIME_STORAGE_KEY);
         return null;
       }
       return {
-        url: parsed.url!.trim().replace(/\/+$/, ''),
-        anonKey: parsed.anonKey!.trim(),
+        url: cleanUrl,
+        anonKey: cleanKey,
       };
     }
     return null;
@@ -56,8 +63,8 @@ function loadRuntimeConfig(): SupabaseConfigInput | null {
   }
 }
 
-const envUrl = env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, '') || '';
-const envAnonKey = env.VITE_SUPABASE_ANON_KEY?.trim() || '';
+const envUrl = cleanValue(env.VITE_SUPABASE_URL).replace(/\/+$/, '');
+const envAnonKey = cleanValue(env.VITE_SUPABASE_ANON_KEY);
 
 const envConfigured =
   !isPlaceholder(envUrl) && !isPlaceholder(envAnonKey) && !isServiceRoleJwt(envAnonKey);
@@ -99,18 +106,18 @@ if (envConfigured) {
 export const supabase = supabaseClient;
 
 export function saveRuntimeSupabaseConfig(input: SupabaseConfigInput): void {
-  const cleanUrl = input.url.trim().replace(/\/+$/, '');
-  const cleanKey = input.anonKey.trim();
+  const cleanUrl = cleanValue(input.url).replace(/\/+$/, '');
+  const cleanKey = cleanValue(input.anonKey);
 
   if (isPlaceholder(cleanUrl) || isPlaceholder(cleanKey)) {
-    throw new Error('VITE_SUPABASE_URL və VITE_SUPABASE_ANON_KEY sahələri doldurulmalıdır.');
+    throw new Error('Supabase Project URL və Anon/Publishable açarı doldurulmalıdır.');
   }
-  if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(cleanUrl) && !cleanUrl.startsWith('https://')) {
+  if (!cleanUrl.startsWith('https://')) {
     throw new Error('Supabase URL https:// ilə başlamalıdır.');
   }
   if (isServiceRoleJwt(cleanKey)) {
     throw new Error(
-      'Təhlükəsizlik xətası: service_role açarını frontend tətbiqinə daxil etmək qadağandır! Yalnız anon (public) açarı istifadə edin.'
+      'Təhlükəsizlik xətası: service_role və ya sb_secret açarını frontend tətbiqinə daxil etmək qadağandır! Yalnız anon / publishable (public) açarı istifadə edin.'
     );
   }
 

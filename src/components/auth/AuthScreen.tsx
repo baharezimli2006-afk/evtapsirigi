@@ -396,6 +396,12 @@ export const AuthScreen: React.FC = () => {
               <ShieldCheck className="h-4 w-4" />
               Supabase Dashboard-da edilməli addımlar:
             </p>
+            <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+              Bu pəncərə Vercel-də Supabase mühit dəyişənləri hələ əlavə edilmədikdə (və ya əlavə
+              edildikdən sonra <strong>Redeploy</strong> olunmadıqda) görünür. Dərhal yoxlamaq üçün
+              Supabase → <strong>Project Settings → API / API Keys</strong> bölməsindən məlumatları
+              buraya daxil edə bilərsiniz:
+            </p>
             <ol className="list-decimal space-y-1 pl-4">
               <li>
                 <strong>SQL Editor</strong> bölməsində layihədəki{' '}
@@ -425,7 +431,7 @@ export const AuthScreen: React.FC = () => {
           <div className="space-y-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                VITE_SUPABASE_URL *
+                Project URL (VITE_SUPABASE_URL) *
               </label>
               <input
                 type="url"
@@ -439,18 +445,19 @@ export const AuthScreen: React.FC = () => {
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                VITE_SUPABASE_ANON_KEY (yalnız anon public key) *
+                Anon / Publishable Key (VITE_SUPABASE_ANON_KEY) *
               </label>
               <textarea
                 rows={3}
                 required
                 value={supabaseAnonKey}
                 onChange={(e) => setSupabaseAnonKey(e.target.value)}
-                placeholder="Supabase Project Settings -> API -> anon public key"
+                placeholder="eyJ... (anon public) və ya sb_publishable_..."
                 className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
               />
               <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
-                Təhlükəsizlik: Heç vaxt məxfi <code>service_role</code> açarını buraya yazmayın.
+                Təhlükəsizlik: Heç vaxt məxfi <code>service_role</code> və ya{' '}
+                <code>sb_secret_</code> açarını buraya yazmayın.
               </p>
             </div>
           </div>
