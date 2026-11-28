@@ -403,22 +403,50 @@ begin
     on conflict (student_id) do update
       set student_name = excluded.student_name,
           grade_level = excluded.grade_level,
-          updated_at = now();
+          updated_at = now()
+    returning link_code into v_link_code;
   else
     v_link_code := null;
   end if;
 
-  update public.profiles
-  set
-    full_name = v_clean_name,
-    role = v_role,
-    role_selected = true,
-    subject = case when v_role = 'TEACHER' then nullif(left(trim(coalesce(p_subject, '')), 60), '') else null end,
-    grade_level = case when v_role = 'STUDENT' then nullif(left(trim(coalesce(p_grade_level, '')), 20), '') else null end,
-    student_link_code = v_link_code,
-    updated_at = now()
-  where id = v_uid
-  returning * into v_profile;
+  if v_profile.id is null then
+    insert into public.profiles (
+      id, full_name, email, avatar_url, role, role_selected, subject, grade_level, student_link_code
+    )
+    select
+      u.id,
+      v_clean_name,
+      left(coalesce(u.email, u.id::text || '@edutrack.az'), 120),
+      coalesce(nullif(trim(u.raw_user_meta_data ->> 'avatar_url'), ''), nullif(trim(u.raw_user_meta_data ->> 'picture'), '')),
+      v_role,
+      true,
+      case when v_role = 'TEACHER' then nullif(left(trim(coalesce(p_subject, '')), 60), '') else null end,
+      case when v_role = 'STUDENT' then nullif(left(trim(coalesce(p_grade_level, '')), 20), '') else null end,
+      v_link_code
+    from auth.users u
+    where u.id = v_uid
+    on conflict (id) do update
+      set full_name = excluded.full_name,
+          role = excluded.role,
+          role_selected = true,
+          subject = excluded.subject,
+          grade_level = excluded.grade_level,
+          student_link_code = excluded.student_link_code,
+          updated_at = now()
+    returning * into v_profile;
+  else
+    update public.profiles
+    set
+      full_name = v_clean_name,
+      role = v_role,
+      role_selected = true,
+      subject = case when v_role = 'TEACHER' then nullif(left(trim(coalesce(p_subject, '')), 60), '') else null end,
+      grade_level = case when v_role = 'STUDENT' then nullif(left(trim(coalesce(p_grade_level, '')), 20), '') else null end,
+      student_link_code = v_link_code,
+      updated_at = now()
+    where id = v_uid
+    returning * into v_profile;
+  end if;
 
   if v_role = 'PARENT' and length(trim(coalesce(p_parent_child_code, ''))) > 0 then
     perform public.link_parent_to_student(p_parent_child_code);
@@ -1108,3 +1136,47 @@ begin
 exception when others then
   null;
 end $$;
+
+-- ----------------------------------------------------------------------------
+-- 14. EXPLICIT GRANTS FOR AUTHENTICATED ROLE
+-- ----------------------------------------------------------------------------
+grant usage on schema public to anon, authenticated;
+
+grant select, insert, update on public.profiles to authenticated;
+grant select, update on public.student_links to authenticated;
+grant select, insert, update, delete on public.classrooms to authenticated;
+grant select, insert, update, delete on public.lessons to authenticated;
+grant select, insert, update, delete on public.assignments to authenticated;
+grant select, insert, update on public.submissions to authenticated;
+grant select, insert, update, delete on public.quizzes to authenticated;
+grant select, insert, update, delete on public.quiz_keys to authenticated;
+grant select, update on public.quiz_attempts to authenticated;
+grant select, insert, update, delete on public.notifications to authenticated;
+
+revoke all on public.teacher_invite_codes from anon, authenticated;
+revoke all on public.quiz_keys from anon;
+
+grant execute on function public.complete_role_setup(text, text, text, text, text, text) to authenticated;
+grant execute on function public.link_parent_to_student(text) to authenticated;
+grant execute on function public.join_classroom_by_code(text) to authenticated;
+grant execute on function public.add_student_by_link_code(text, text) to authenticated;
+grant execute on function public.submit_and_grade_quiz(text, jsonb, bigint) to authenticated;
+grant execute on function public.get_quiz_key_for_display(text) to authenticated;
+
+-- ----------------------------------------------------------------------------
+-- 15. BACKFILL EXISTING AUTH USERS & RELOAD SCHEMA CACHE
+-- ----------------------------------------------------------------------------
+insert into public.profiles (id, full_name, email, avatar_url, role, role_selected, student_link_code)
+select
+  u.id,
+  left(coalesce(nullif(trim(u.raw_user_meta_data ->> 'full_name'), ''), nullif(trim(u.raw_user_meta_data ->> 'name'), ''), split_part(coalesce(u.email, u.id::text), '@', 1)), 80),
+  left(coalesce(u.email, u.id::text || '@edutrack.az'), 120),
+  coalesce(nullif(trim(u.raw_user_meta_data ->> 'avatar_url'), ''), nullif(trim(u.raw_user_meta_data ->> 'picture'), '')),
+  'STUDENT',
+  false,
+  public.generate_student_link_code()
+from auth.users u
+where not exists (select 1 from public.profiles p where p.id = u.id)
+on conflict (id) do nothing;
+
+notify pgrst, 'reload schema';

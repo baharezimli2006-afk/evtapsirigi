@@ -156,10 +156,15 @@ export function mapSupabaseError(err: unknown): string {
     return 'Supabase ANON açarı etibarsızdır. Mühit dəyişənlərini yoxlayın.';
   }
   if (msg.includes('row-level security') || msg.includes('permission denied')) {
-    return 'Bu əməliyyat üçün icazəniz yoxdur (RLS təhlükəsizlik siyasəti).';
+    return `Bu əməliyyat üçün icazəniz yoxdur (RLS təhlükəsizlik siyasəti: ${rawMsg}).`;
   }
-  if (msg.includes('relation') && msg.includes('does not exist')) {
-    return 'Supabase verilənlər bazası cədvəlləri hələ yaradılmayıb. supabase/schema.sql faylını SQL Editor-da icra edin.';
+  if (
+    (msg.includes('relation') && msg.includes('does not exist')) ||
+    msg.includes('could not find the table') ||
+    msg.includes('could not find the function') ||
+    msg.includes('schema cache')
+  ) {
+    return 'Supabase verilənlər bazası cədvəlləri hələ yaradılmayıb. Layihədəki supabase/schema.sql faylını Supabase Dashboard → SQL Editor bölməsində icra (Run) edin.';
   }
 
   return rawMsg || 'Gözlənilməz sistem xətası baş verdi.';
