@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { BookOpen, CheckCircle2, GraduationCap, LogOut, ShieldCheck, Users } from 'lucide-react';
 import { useEduTrack } from '../../context/EduTrackContext';
-import { isTeacherEduEmail } from '../../lib/supabase';
+import { isMultiRoleExceptionEmail, isTeacherEduEmail } from '../../lib/supabase';
 import type { UserRole } from '../../types/models';
 
 export const RoleOnboardingScreen: React.FC = () => {
@@ -29,6 +29,7 @@ export const RoleOnboardingScreen: React.FC = () => {
     '';
 
   const userEmail = authUser?.email || profile?.email || '';
+  const isExceptionAccount = isMultiRoleExceptionEmail(userEmail);
   const canRegisterAsTeacher = isTeacherEduEmail(userEmail);
 
   const [role, setRole] = useState<UserRole>(
@@ -160,7 +161,9 @@ export const RoleOnboardingScreen: React.FC = () => {
                     Seçilmiş qeydiyyat rolu: {selectedRoleInfo.label}
                   </p>
                   <p className="text-[11px] text-blue-700 dark:text-blue-300">
-                    Bu Google e-poçtu yalnız bu rola bağlanacaq və sonradan dəyişdirilə bilməz.
+                    {isExceptionAccount
+                      ? 'İstisna hesab olaraq daxil olduqdan sonra da digər 2 rola sərbəst keçid edə biləcəksiniz.'
+                      : 'Bu Google e-poçtu yalnız bu rola bağlanacaq və sonradan dəyişdirilə bilməz.'}
                   </p>
                 </div>
               </div>
@@ -245,18 +248,20 @@ export const RoleOnboardingScreen: React.FC = () => {
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Məktəb Təsdiq Kodu *
+                  Məktəb Təsdiq Kodu {isExceptionAccount ? '(İxtiyari)' : '*'}
                 </label>
                 <input
                   type="text"
-                  required
+                  required={!isExceptionAccount}
                   value={teacherCode}
                   onChange={(e) => setTeacherCode(e.target.value)}
                   placeholder="EDU-2026"
                   className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm uppercase outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 />
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  Müəllim səlahiyyəti serverdə yoxlanılır (məs: <span className="font-mono font-bold">EDU-2026</span>)
+                  {isExceptionAccount
+                    ? 'İstisna hesab üçün təsdiq kodu və .edu mail məcburi deyil.'
+                    : <>Müəllim səlahiyyəti serverdə yoxlanılır (məs: <span className="font-mono font-bold">EDU-2026</span>)</>}
                 </p>
               </div>
               <div>

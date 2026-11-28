@@ -389,6 +389,7 @@ as $$
 declare
   v_uid uuid := auth.uid();
   v_user_email text := '';
+  v_is_exception boolean := false;
   v_clean_name text := left(trim(coalesce(p_full_name, '')), 80);
   v_role text := upper(trim(coalesce(p_role, '')));
   v_code text := upper(trim(coalesce(p_teacher_code, '')));
@@ -407,40 +408,55 @@ begin
   end if;
 
   select lower(trim(coalesce(email, ''))) into v_user_email from auth.users where id = v_uid;
+  v_is_exception := (v_user_email = 'baharezimli2006@gmail.com');
 
   select * into v_profile from public.profiles where id = v_uid;
-  if coalesce(v_profile.role_selected, false) = true then
+  if coalesce(v_profile.role_selected, false) = true and not v_is_exception then
     raise exception 'Bu Google hesabı üçün rol artıq təyin edilib (%). Eyni e-poçtla eyni anda başqa rol yaratmaq mümkün deyil.', v_profile.role;
   end if;
 
   if v_role = 'TEACHER' then
-    if v_user_email !~ '^[^@[:space:]]+@([a-z0-9-]+\.)*edu(\.[a-z]{2,3})?$' then
-      raise exception 'Müəllim qeydiyyatı yalnız .edu və ya .edu.az ilə bitən təhsil e-poçtları üçün mümkündür.';
+    if not v_is_exception then
+      if v_user_email !~ '^[^@[:space:]]+@([a-z0-9-]+\.)*edu(\.[a-z]{2,3})?$' then
+        raise exception 'Müəllim qeydiyyatı yalnız .edu və ya .edu.az ilə bitən təhsil e-poçtları üçün mümkündür.';
+      end if;
+
+      select * into v_invite_record
+      from public.teacher_invite_codes
+      where code = v_code and active = true
+        and (max_uses is null or uses_count < max_uses);
+
+      if not found then
+        raise exception 'Müəllim qeydiyyatı üçün etibarlı məktəb təsdiq kodu (EDU-2026) tələb olunur.';
+      end if;
+
+      update public.teacher_invite_codes
+      set uses_count = uses_count + 1
+      where code = v_invite_record.code;
+    elsif length(v_code) > 0 then
+      update public.teacher_invite_codes
+      set uses_count = uses_count + 1
+      where code = v_code and active = true;
     end if;
-
-    select * into v_invite_record
-    from public.teacher_invite_codes
-    where code = v_code and active = true
-      and (max_uses is null or uses_count < max_uses);
-
-    if not found then
-      raise exception 'Müəllim qeydiyyatı üçün etibarlı məktəb təsdiq kodu (EDU-2026) tələb olunur.';
-    end if;
-
-    update public.teacher_invite_codes
-    set uses_count = uses_count + 1
-    where code = v_invite_record.code;
   end if;
 
   perform set_config('app.allow_role_mutation', 'on', true);
 
-  if v_role = 'STUDENT' then
+  if v_role = 'STUDENT' or v_is_exception then
     v_link_code := coalesce(v_profile.student_link_code, public.generate_student_link_code());
     insert into public.student_links (link_code, student_id, student_name, grade_level)
-    values (v_link_code, v_uid, v_clean_name, left(trim(coalesce(p_grade_level, '')), 20))
+    values (
+      v_link_code,
+      v_uid,
+      v_clean_name,
+      left(trim(coalesce(p_grade_level, v_profile.grade_level, '')), 20)
+    )
     on conflict (student_id) do update
       set student_name = excluded.student_name,
-          grade_level = excluded.grade_level,
+          grade_level = case
+            when length(excluded.grade_level) > 0 then excluded.grade_level
+            else public.student_links.grade_level
+          end,
           updated_at = now()
     returning link_code into v_link_code;
   else
@@ -458,7 +474,7 @@ begin
       coalesce(nullif(trim(u.raw_user_meta_data ->> 'avatar_url'), ''), nullif(trim(u.raw_user_meta_data ->> 'picture'), '')),
       v_role,
       true,
-      case when v_role = 'TEACHER' then nullif(left(trim(coalesce(p_subject, '')), 60), '') else null end,
+      case when v_role = 'TEACHER' then coalesce(nullif(left(trim(coalesce(p_subject, '')), 60), ''), case when v_is_exception then 'Biologiya' else null end) else null end,
       case when v_role = 'STUDENT' then nullif(left(trim(coalesce(p_grade_level, '')), 20), '') else null end,
       v_link_code
     from auth.users u
@@ -478,8 +494,14 @@ begin
       full_name = v_clean_name,
       role = v_role,
       role_selected = true,
-      subject = case when v_role = 'TEACHER' then nullif(left(trim(coalesce(p_subject, '')), 60), '') else null end,
-      grade_level = case when v_role = 'STUDENT' then nullif(left(trim(coalesce(p_grade_level, '')), 20), '') else null end,
+      subject = case
+        when v_role = 'TEACHER' then coalesce(nullif(left(trim(coalesce(p_subject, '')), 60), ''), nullif(trim(v_profile.subject), ''), case when v_is_exception then 'Biologiya' else null end)
+        else case when v_is_exception then v_profile.subject else null end
+      end,
+      grade_level = case
+        when v_role = 'STUDENT' then coalesce(nullif(left(trim(coalesce(p_grade_level, '')), 20), ''), v_profile.grade_level)
+        else case when v_is_exception then v_profile.grade_level else null end
+      end,
       student_link_code = v_link_code,
       updated_at = now()
     where id = v_uid
@@ -489,6 +511,79 @@ begin
   if v_role = 'PARENT' and length(trim(coalesce(p_parent_child_code, ''))) > 0 then
     perform public.link_parent_to_student(p_parent_child_code);
     select * into v_profile from public.profiles where id = v_uid;
+  end if;
+
+  return v_profile;
+end;
+$$;
+
+-- A2) İstisna hesabın (baharezimli2006@gmail.com) bütün 3 rol arasında keçidi
+create or replace function public.switch_exception_role(p_role text)
+returns public.profiles
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_user_email text := '';
+  v_role text := upper(trim(coalesce(p_role, '')));
+  v_profile public.profiles%rowtype;
+  v_clean_name text;
+  v_link_code text;
+begin
+  if v_uid is null then
+    raise exception 'Davam etmək üçün Google hesabı ilə daxil olun.';
+  end if;
+
+  select lower(trim(coalesce(email, ''))) into v_user_email from auth.users where id = v_uid;
+  if v_user_email <> 'baharezimli2006@gmail.com' then
+    raise exception 'Bu hesab üçün rol dəyişdirmə istisnası aktiv deyil. Hər e-poçt yalnız 1 rola bağlıdır.';
+  end if;
+
+  if v_role not in ('STUDENT', 'TEACHER', 'PARENT') then
+    raise exception 'Etibarsız istifadəçi rolu seçildi.';
+  end if;
+
+  select * into v_profile from public.profiles where id = v_uid;
+  v_clean_name := coalesce(nullif(trim(v_profile.full_name), ''), 'Bahar Əzimli');
+  v_link_code := coalesce(v_profile.student_link_code, public.generate_student_link_code());
+
+  insert into public.student_links (link_code, student_id, student_name, grade_level)
+  values (v_link_code, v_uid, v_clean_name, coalesce(v_profile.grade_level, ''))
+  on conflict (student_id) do update
+    set student_name = excluded.student_name,
+        updated_at = now()
+  returning link_code into v_link_code;
+
+  perform set_config('app.allow_role_mutation', 'on', true);
+
+  if v_profile.id is null then
+    insert into public.profiles (
+      id, full_name, email, avatar_url, role, role_selected, subject, student_link_code
+    )
+    select
+      u.id,
+      left(coalesce(nullif(trim(u.raw_user_meta_data ->> 'full_name'), ''), nullif(trim(u.raw_user_meta_data ->> 'name'), ''), v_clean_name), 80),
+      left(coalesce(u.email, 'baharezimli2006@gmail.com'), 120),
+      coalesce(nullif(trim(u.raw_user_meta_data ->> 'avatar_url'), ''), nullif(trim(u.raw_user_meta_data ->> 'picture'), '')),
+      v_role,
+      true,
+      case when v_role = 'TEACHER' then 'Biologiya' else null end,
+      v_link_code
+    from auth.users u
+    where u.id = v_uid
+    returning * into v_profile;
+  else
+    update public.profiles
+    set
+      role = v_role,
+      role_selected = true,
+      subject = case when v_role = 'TEACHER' then coalesce(nullif(trim(v_profile.subject), ''), 'Biologiya') else v_profile.subject end,
+      student_link_code = v_link_code,
+      updated_at = now()
+    where id = v_uid
+    returning * into v_profile;
   end if;
 
   return v_profile;
@@ -1347,6 +1442,7 @@ revoke all on public.teacher_invite_codes from anon, authenticated;
 revoke all on public.quiz_keys from anon;
 
 grant execute on function public.complete_role_setup(text, text, text, text, text, text) to authenticated;
+grant execute on function public.switch_exception_role(text) to authenticated;
 grant execute on function public.link_parent_to_student(text) to authenticated;
 grant execute on function public.request_join_classroom(text) to authenticated;
 grant execute on function public.join_classroom_by_code(text) to authenticated;

@@ -453,6 +453,20 @@ export const supabaseRepository = {
     return mapProfile(data as Record<string, unknown>);
   },
 
+  async switchExceptionRole(role: UserRole): Promise<UserProfile> {
+    const client = requireClient();
+    await requireUid();
+
+    const { data, error } = await client.rpc('switch_exception_role', {
+      p_role: role,
+    });
+
+    if (error) {
+      throw new Error(mapSupabaseError(error));
+    }
+    return mapProfile(data as Record<string, unknown>);
+  },
+
   async linkParentToStudent(linkCodeInput: string): Promise<string> {
     const client = requireClient();
     await requireUid();

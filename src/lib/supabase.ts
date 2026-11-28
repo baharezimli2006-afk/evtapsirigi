@@ -242,8 +242,16 @@ export async function signOutSupabase(): Promise<void> {
   }
 }
 
+export const MULTI_ROLE_EXCEPTION_EMAIL = 'baharezimli2006@gmail.com';
+
+export function isMultiRoleExceptionEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return email.trim().toLowerCase() === MULTI_ROLE_EXCEPTION_EMAIL;
+}
+
 export function isTeacherEduEmail(email?: string | null): boolean {
   if (!email) return false;
+  if (isMultiRoleExceptionEmail(email)) return true;
   const normalized = email.trim().toLowerCase();
   return /^[^@\s]+@([a-z0-9-]+\.)*edu(\.[a-z]{2,3})?$/.test(normalized);
 }

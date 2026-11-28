@@ -16,6 +16,7 @@ import {
 } from '../data/demoData';
 import {
   consumeOAuthCallbackFromUrl,
+  isMultiRoleExceptionEmail,
   isSupabaseConfigured,
   isTeacherEduEmail,
   signInWithGoogleOAuth,
@@ -131,6 +132,8 @@ interface EduTrackContextValue {
   loginWithGoogle: (intendedRole?: UserRole, mode?: AuthIntentMode) => Promise<void>;
   enterDemoMode: (role: UserRole) => void;
   switchDemoRole: (role: UserRole) => void;
+  canSwitchLiveRoles: boolean;
+  switchExceptionRole: (role: UserRole) => Promise<void>;
   exitAppSession: () => Promise<void>;
   toggleDarkMode: () => Promise<void>;
 
@@ -416,17 +419,25 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (prof.roleSelected) {
           clearPendingAuthIntent();
           if (intent?.mode === 'REGISTER' && intent.role && intent.role !== prof.role) {
-            await signOutSupabase();
-            if (!active) return;
-            setAuthUser(null);
-            setLiveProfile(null);
-            setProfileLoaded(true);
-            setErrorMessage(
-              `Bu Google hesabı (${prof.email}) artıq ${roleToAzLabel(prof.role)} kimi qeydiyyatdan keçib. Eyni e-poçtla ${roleToAzLabel(intent.role)} kimi qeydiyyatdan keçmək mümkün deyil. Öz kabinetinizə girmək üçün «Mövcud Hesabla Giriş» bölməsindən daxil olun.`
-            );
-            return;
-          }
-          if (intent?.mode === 'REGISTER' && intent.role === prof.role) {
+            if (isMultiRoleExceptionEmail(prof.email || authUser.email)) {
+              const switched = await supabaseRepository.switchExceptionRole(intent.role);
+              if (!active) return;
+              prof = switched;
+              setActionMessage(
+                `İstisna hesab (${prof.email}) ilə ${roleToAzLabel(intent.role)} roluna keçid edildi.`
+              );
+            } else {
+              await signOutSupabase();
+              if (!active) return;
+              setAuthUser(null);
+              setLiveProfile(null);
+              setProfileLoaded(true);
+              setErrorMessage(
+                `Bu Google hesabı (${prof.email}) artıq ${roleToAzLabel(prof.role)} kimi qeydiyyatdan keçib. Eyni e-poçtla ${roleToAzLabel(intent.role)} kimi qeydiyyatdan keçmək mümkün deyil. Öz kabinetinizə girmək üçün «Mövcud Hesabla Giriş» bölməsindən daxil olun.`
+              );
+              return;
+            }
+          } else if (intent?.mode === 'REGISTER' && intent.role === prof.role) {
             setActionMessage(
               `Bu hesab artıq ${roleToAzLabel(prof.role)} kimi qeydiyyatdan keçib — mövcud kabinetiniz açıldı.`
             );
@@ -656,6 +667,43 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [isDemoMode, clearMessages]
   );
 
+  const canSwitchLiveRoles = useMemo(
+    () =>
+      !isDemoMode &&
+      Boolean(liveProfile?.roleSelected) &&
+      isMultiRoleExceptionEmail(liveProfile?.email || authUser?.email),
+    [isDemoMode, liveProfile?.roleSelected, liveProfile?.email, authUser?.email]
+  );
+
+  const switchExceptionRole = useCallback(
+    async (role: UserRole) => {
+      if (isDemoMode || !authUser) return;
+      const email = liveProfile?.email || authUser.email;
+      if (!isMultiRoleExceptionEmail(email)) return;
+      if (liveProfile?.role === role) {
+        setActiveTabState('dashboard');
+        return;
+      }
+      clearMessages();
+      setIsBusy(true);
+      try {
+        const updated = await supabaseRepository.switchExceptionRole(role);
+        setLiveProfile(updated);
+        await refreshLiveData();
+        setActiveTabState('dashboard');
+        if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+          window.history.replaceState(null, '', '/');
+        }
+        setActionMessage(`${roleToAzLabel(role)} roluna keçid edildi!`);
+      } catch (err) {
+        setErrorMessage((err as Error).message);
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [isDemoMode, authUser, liveProfile?.email, liveProfile?.role, clearMessages, refreshLiveData]
+  );
+
   const exitAppSession = useCallback(async () => {
     clearMessages();
     if (isDemoMode) {
@@ -762,7 +810,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsBusy(false);
       }
     },
-    [clearMessages]
+    [clearMessages, authUser?.email, liveProfile?.email]
   );
 
   const linkParentToStudent = useCallback(
@@ -1677,6 +1725,8 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     loginWithGoogle,
     enterDemoMode,
     switchDemoRole,
+    canSwitchLiveRoles,
+    switchExceptionRole,
     exitAppSession,
     toggleDarkMode,
     completeOnboarding,

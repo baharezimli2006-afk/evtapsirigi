@@ -28,7 +28,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const {
     profile,
     isDemoMode,
+    canSwitchLiveRoles,
+    isBusy,
     switchDemoRole,
+    switchExceptionRole,
     exitAppSession,
     darkMode,
     toggleDarkMode,
@@ -147,21 +150,40 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </nav>
 
         <div className="border-t border-slate-200 p-4 space-y-3 dark:border-slate-800">
-          {isDemoMode && (
-            <div className="rounded-xl bg-amber-50 p-2.5 dark:bg-amber-950/50">
-              <p className="mb-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
-                Demo Rol Dəyişdirici
+          {(isDemoMode || canSwitchLiveRoles) && (
+            <div
+              className={`rounded-xl p-2.5 ${
+                canSwitchLiveRoles
+                  ? 'border border-emerald-200 bg-emerald-50/80 dark:border-emerald-900/70 dark:bg-emerald-950/40'
+                  : 'bg-amber-50 dark:bg-amber-950/50'
+              }`}
+            >
+              <p
+                className={`mb-1.5 text-[11px] font-bold ${
+                  canSwitchLiveRoles
+                    ? 'text-emerald-800 dark:text-emerald-300'
+                    : 'text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                {canSwitchLiveRoles ? 'Çox-Rollu Hesab (İstisna)' : 'Demo Rol Dəyişdirici'}
               </p>
               <div className="grid grid-cols-3 gap-1">
                 {(['TEACHER', 'STUDENT', 'PARENT'] as UserRole[]).map((r) => (
                   <button
                     key={r}
                     type="button"
-                    onClick={() => switchDemoRole(r)}
-                    className={`rounded-lg px-1.5 py-1 text-[11px] font-bold transition ${
+                    disabled={isBusy}
+                    onClick={() =>
+                      canSwitchLiveRoles ? switchExceptionRole(r) : switchDemoRole(r)
+                    }
+                    className={`rounded-lg px-1.5 py-1 text-[11px] font-bold transition disabled:opacity-50 ${
                       profile?.role === r
-                        ? 'bg-amber-600 text-white'
-                        : 'bg-white text-slate-700 hover:bg-amber-100 dark:bg-slate-800 dark:text-slate-300'
+                        ? canSwitchLiveRoles
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-amber-600 text-white'
+                        : canSwitchLiveRoles
+                          ? 'bg-white text-slate-700 hover:bg-emerald-100 dark:bg-slate-800 dark:text-slate-300'
+                          : 'bg-white text-slate-700 hover:bg-amber-100 dark:bg-slate-800 dark:text-slate-300'
                     }`}
                   >
                     {r === 'TEACHER' ? 'Müəllim' : r === 'STUDENT' ? 'Şagird' : 'Valideyn'}
@@ -258,23 +280,42 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               ))}
             </nav>
 
-            {isDemoMode && (
-              <div className="mb-3 rounded-xl bg-amber-50 p-3 dark:bg-amber-950/50">
-                <p className="mb-2 text-xs font-bold text-amber-800 dark:text-amber-300">
-                  Demo Rolu Dəyiş
+            {(isDemoMode || canSwitchLiveRoles) && (
+              <div
+                className={`mb-3 rounded-xl p-3 ${
+                  canSwitchLiveRoles
+                    ? 'border border-emerald-200 bg-emerald-50/80 dark:border-emerald-900/70 dark:bg-emerald-950/40'
+                    : 'bg-amber-50 dark:bg-amber-950/50'
+                }`}
+              >
+                <p
+                  className={`mb-2 text-xs font-bold ${
+                    canSwitchLiveRoles
+                      ? 'text-emerald-800 dark:text-emerald-300'
+                      : 'text-amber-800 dark:text-amber-300'
+                  }`}
+                >
+                  {canSwitchLiveRoles ? 'Çox-Rollu Hesab (İstisna)' : 'Demo Rolu Dəyiş'}
                 </p>
                 <div className="grid grid-cols-3 gap-1">
                   {(['TEACHER', 'STUDENT', 'PARENT'] as UserRole[]).map((r) => (
                     <button
                       key={r}
                       type="button"
+                      disabled={isBusy}
                       onClick={() => {
-                        switchDemoRole(r);
+                        if (canSwitchLiveRoles) {
+                          switchExceptionRole(r);
+                        } else {
+                          switchDemoRole(r);
+                        }
                         setMobileMenuOpen(false);
                       }}
-                      className={`rounded-lg px-2 py-1.5 text-xs font-bold ${
+                      className={`rounded-lg px-2 py-1.5 text-xs font-bold disabled:opacity-50 ${
                         profile?.role === r
-                          ? 'bg-amber-600 text-white'
+                          ? canSwitchLiveRoles
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-amber-600 text-white'
                           : 'bg-white text-slate-700 dark:bg-slate-800 dark:text-slate-200'
                       }`}
                     >
@@ -320,6 +361,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             {isDemoMode && (
               <span className="hidden rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800 sm:inline-flex dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                 Demo Rejimi • {profile ? USER_ROLE_LABELS[profile.role] : ''}
+              </span>
+            )}
+            {canSwitchLiveRoles && (
+              <span className="hidden rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800 sm:inline-flex dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                İstisna Hesab • {profile ? USER_ROLE_LABELS[profile.role] : ''}
               </span>
             )}
             <button
