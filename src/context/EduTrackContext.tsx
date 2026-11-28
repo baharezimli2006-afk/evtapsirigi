@@ -7,6 +7,7 @@ import {
   INITIAL_DEMO_ASSIGNMENTS,
   INITIAL_DEMO_ATTEMPTS,
   INITIAL_DEMO_CLASSROOMS,
+  INITIAL_DEMO_JOIN_REQUESTS,
   INITIAL_DEMO_LESSONS,
   INITIAL_DEMO_NOTIFICATIONS,
   INITIAL_DEMO_QUIZZES,
@@ -16,31 +17,89 @@ import {
 import {
   consumeOAuthCallbackFromUrl,
   isSupabaseConfigured,
+  isTeacherEduEmail,
   signInWithGoogleOAuth,
   signOutSupabase,
   supabase,
 } from '../lib/supabase';
 import { supabaseRepository } from '../lib/supabaseRepository';
-import type {
-  AppNavTab,
-  Assignment,
-  AssignmentType,
-  Classroom,
-  Lesson,
-  NotificationItem,
-  Quiz,
-  QuizAnswerKeyItem,
-  QuizAttempt,
-  QuizKey,
-  QuizQuestion,
-  ShowResultsMode,
-  StudentAnswerItem,
-  Submission,
-  UserProfile,
-  UserRole,
+import {
+  CLASS_CODE_REGEX,
+  generate5CharClassCode,
+  type AppNavTab,
+  type Assignment,
+  type AssignmentType,
+  type Classroom,
+  type ClassroomJoinRequest,
+  type Lesson,
+  type NotificationItem,
+  type Quiz,
+  type QuizAnswerKeyItem,
+  type QuizAttempt,
+  type QuizKey,
+  type QuizQuestion,
+  type ShowResultsMode,
+  type StudentAnswerItem,
+  type Submission,
+  type UserProfile,
+  type UserRole,
 } from '../types/models';
 
 export type AuthScreenState = 'LOADING' | 'SIGNED_OUT' | 'NEEDS_ONBOARDING' | 'READY';
+export type AuthIntentMode = 'REGISTER' | 'LOGIN';
+
+interface PendingAuthIntent {
+  mode: AuthIntentMode;
+  role?: UserRole;
+  ts: number;
+}
+
+const AUTH_INTENT_STORAGE_KEY = 'edutrack_auth_intent';
+
+function roleToAzLabel(role: UserRole): string {
+  if (role === 'TEACHER') return 'Müəllim';
+  if (role === 'PARENT') return 'Valideyn';
+  return 'Şagird';
+}
+
+function savePendingAuthIntent(intent: PendingAuthIntent): void {
+  try {
+    localStorage.setItem(AUTH_INTENT_STORAGE_KEY, JSON.stringify(intent));
+  } catch {
+    // ignore
+  }
+}
+
+function readPendingAuthIntent(): PendingAuthIntent | null {
+  try {
+    const raw = localStorage.getItem(AUTH_INTENT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingAuthIntent>;
+    if (!parsed.ts || Date.now() - parsed.ts > 20 * 60 * 1000) {
+      localStorage.removeItem(AUTH_INTENT_STORAGE_KEY);
+      return null;
+    }
+    if (parsed.mode !== 'REGISTER' && parsed.mode !== 'LOGIN') return null;
+    return {
+      mode: parsed.mode,
+      role:
+        parsed.role === 'TEACHER' || parsed.role === 'STUDENT' || parsed.role === 'PARENT'
+          ? parsed.role
+          : undefined,
+      ts: parsed.ts,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function clearPendingAuthIntent(): void {
+  try {
+    localStorage.removeItem(AUTH_INTENT_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 interface EduTrackContextValue {
   authState: AuthScreenState;
@@ -56,6 +115,7 @@ interface EduTrackContextValue {
   clearMessages: () => void;
 
   classrooms: Classroom[];
+  classroomJoinRequests: ClassroomJoinRequest[];
   lessons: Lesson[];
   assignments: Assignment[];
   submissions: Submission[];
@@ -67,7 +127,8 @@ interface EduTrackContextValue {
   // Auth & Demo actions
   preferredOnboardingRole: UserRole;
   setPreferredOnboardingRole: (role: UserRole) => void;
-  loginWithGoogle: (intendedRole?: UserRole) => Promise<void>;
+  hasPreselectedRegistrationRole: boolean;
+  loginWithGoogle: (intendedRole?: UserRole, mode?: AuthIntentMode) => Promise<void>;
   enterDemoMode: (role: UserRole) => void;
   switchDemoRole: (role: UserRole) => void;
   exitAppSession: () => Promise<void>;
@@ -93,8 +154,14 @@ interface EduTrackContextValue {
   }) => Promise<void>;
 
   // Classroom & Lessons
-  createClassroom: (params: { name: string; gradeLevel: string; subject: string }) => Promise<void>;
+  createClassroom: (params: {
+    name: string;
+    gradeLevel: string;
+    subject: string;
+    joinCode?: string;
+  }) => Promise<boolean>;
   joinClassroomByCode: (joinCode: string) => Promise<void>;
+  respondToJoinRequest: (requestId: string, approve: boolean) => Promise<void>;
   addStudentByLinkCode: (classroom: Classroom, studentLinkCode: string) => Promise<void>;
   logLesson: (params: { classroom: Classroom; title: string; topic: string; notes: string }) => Promise<void>;
 
@@ -219,6 +286,9 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   >({});
 
   const [demoClassrooms, setDemoClassrooms] = useState<Classroom[]>(INITIAL_DEMO_CLASSROOMS);
+  const [demoJoinRequests, setDemoJoinRequests] = useState<ClassroomJoinRequest[]>(
+    INITIAL_DEMO_JOIN_REQUESTS
+  );
   const [demoLessons, setDemoLessons] = useState<Lesson[]>(INITIAL_DEMO_LESSONS);
   const [demoAssignments, setDemoAssignments] = useState<Assignment[]>(INITIAL_DEMO_ASSIGNMENTS);
   const [demoSubmissions, setDemoSubmissions] = useState<Submission[]>(INITIAL_DEMO_SUBMISSIONS);
@@ -230,6 +300,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const [liveClassrooms, setLiveClassrooms] = useState<Classroom[]>([]);
+  const [liveJoinRequests, setLiveJoinRequests] = useState<ClassroomJoinRequest[]>([]);
   const [liveLessons, setLiveLessons] = useState<Lesson[]>([]);
   const [liveAssignments, setLiveAssignments] = useState<Assignment[]>([]);
   const [liveSubmissions, setLiveSubmissions] = useState<Submission[]>([]);
@@ -238,7 +309,13 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [liveNotifications, setLiveNotifications] = useState<NotificationItem[]>([]);
 
   const [isBusy, setIsBusy] = useState(false);
+  const [hasPreselectedRegistrationRole, setHasPreselectedRegistrationRole] = useState<boolean>(() => {
+    const intent = readPendingAuthIntent();
+    return Boolean(intent?.mode === 'REGISTER' && intent.role);
+  });
   const [preferredOnboardingRole, setPreferredOnboardingRoleState] = useState<UserRole>(() => {
+    const intent = readPendingAuthIntent();
+    if (intent?.role) return intent.role;
     try {
       const saved = sessionStorage.getItem('edutrack_pending_role');
       if (saved === 'TEACHER' || saved === 'STUDENT' || saved === 'PARENT') return saved;
@@ -324,7 +401,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, []);
 
-  // 2. Auto-fetch or create User Profile on login
+  // 2. Auto-fetch or create User Profile on login + enforce 1 role per email
   useEffect(() => {
     if (isDemoMode || !authUser) return;
     let active = true;
@@ -332,8 +409,49 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     supabaseRepository
       .ensureAndFetchUserProfile(authUser)
-      .then((prof) => {
+      .then(async (prof) => {
         if (!active) return;
+        const intent = readPendingAuthIntent();
+
+        if (prof.roleSelected) {
+          clearPendingAuthIntent();
+          if (intent?.mode === 'REGISTER' && intent.role && intent.role !== prof.role) {
+            await signOutSupabase();
+            if (!active) return;
+            setAuthUser(null);
+            setLiveProfile(null);
+            setProfileLoaded(true);
+            setErrorMessage(
+              `Bu Google hesabı (${prof.email}) artıq ${roleToAzLabel(prof.role)} kimi qeydiyyatdan keçib. Eyni e-poçtla ${roleToAzLabel(intent.role)} kimi qeydiyyatdan keçmək mümkün deyil. Öz kabinetinizə girmək üçün «Mövcud Hesabla Giriş» bölməsindən daxil olun.`
+            );
+            return;
+          }
+          if (intent?.mode === 'REGISTER' && intent.role === prof.role) {
+            setActionMessage(
+              `Bu hesab artıq ${roleToAzLabel(prof.role)} kimi qeydiyyatdan keçib — mövcud kabinetiniz açıldı.`
+            );
+          }
+        } else if (intent?.mode === 'REGISTER' && intent.role) {
+          if (intent.role === 'TEACHER' && !isTeacherEduEmail(authUser.email || prof.email)) {
+            clearPendingAuthIntent();
+            await signOutSupabase();
+            if (!active) return;
+            setAuthUser(null);
+            setLiveProfile(null);
+            setProfileLoaded(true);
+            setPreferredOnboardingRole('STUDENT');
+            setHasPreselectedRegistrationRole(false);
+            setErrorMessage(
+              `Müəllim kimi yalnız .edu və ya .edu.az ilə bitən təhsil e-poçtları qeydiyyatdan keçə bilər (məs: ad@code.edu.az). Sizin hesabınız (${authUser.email || prof.email}) müəllim qeydiyyatı üçün uyğun deyil.`
+            );
+            return;
+          }
+          setPreferredOnboardingRole(intent.role);
+          setHasPreselectedRegistrationRole(true);
+        } else {
+          setHasPreselectedRegistrationRole(false);
+        }
+
         setLiveProfile(prof);
         setLocalDarkMode(prof.darkModeEnabled);
         setProfileLoaded(true);
@@ -347,13 +465,14 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => {
       active = false;
     };
-  }, [authUser, isDemoMode]);
+  }, [authUser, isDemoMode, setPreferredOnboardingRole]);
 
   const refreshLiveData = useCallback(async () => {
     if (isDemoMode || !authUser) return;
     try {
       const dataset = await supabaseRepository.fetchAllLiveData(authUser.id);
       setLiveClassrooms(dataset.classrooms);
+      setLiveJoinRequests(dataset.classroomJoinRequests);
       setLiveLessons(dataset.lessons);
       setLiveAssignments(dataset.assignments);
       setLiveSubmissions(dataset.submissions);
@@ -369,6 +488,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     if (isDemoMode || !liveProfile || !liveProfile.roleSelected || !authUser) {
       setLiveClassrooms([]);
+      setLiveJoinRequests([]);
       setLiveLessons([]);
       setLiveAssignments([]);
       setLiveSubmissions([]);
@@ -478,6 +598,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [authState, profile, activeTab]);
 
   const classrooms = isDemoMode ? demoClassrooms : liveClassrooms;
+  const classroomJoinRequests = isDemoMode ? demoJoinRequests : liveJoinRequests;
   const lessons = isDemoMode ? demoLessons : liveLessons;
   const assignments = isDemoMode ? demoAssignments : liveAssignments;
   const submissions = isDemoMode ? demoSubmissions : liveSubmissions;
@@ -497,10 +618,15 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Actions
   const loginWithGoogle = useCallback(
-    async (intendedRole?: UserRole) => {
+    async (intendedRole?: UserRole, mode: AuthIntentMode = 'REGISTER') => {
       clearMessages();
-      if (intendedRole) {
+      if (mode === 'REGISTER' && intendedRole) {
         setPreferredOnboardingRole(intendedRole);
+        setHasPreselectedRegistrationRole(true);
+        savePendingAuthIntent({ mode: 'REGISTER', role: intendedRole, ts: Date.now() });
+      } else {
+        setHasPreselectedRegistrationRole(false);
+        savePendingAuthIntent({ mode: 'LOGIN', ts: Date.now() });
       }
       setIsBusy(true);
       const res = await signInWithGoogleOAuth();
@@ -541,6 +667,8 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return;
     }
     await signOutSupabase();
+    clearPendingAuthIntent();
+    setHasPreselectedRegistrationRole(false);
     setLiveProfile(null);
     setActiveTabState('dashboard');
     if (typeof window !== 'undefined' && window.location.pathname !== '/') {
@@ -585,6 +713,12 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       parentChildLinkCode?: string;
     }) => {
       clearMessages();
+      if (params.role === 'TEACHER' && !isTeacherEduEmail(authUser?.email || liveProfile?.email)) {
+        setErrorMessage(
+          `Müəllim qeydiyyatı yalnız .edu və ya .edu.az ilə bitən təhsil e-poçtları üçün açıqdır.`
+        );
+        return;
+      }
       setIsBusy(true);
       try {
         const updatedProfile = await supabaseRepository.completeRoleSetup({
@@ -600,10 +734,10 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         let extraMsg = '';
         if (params.role === 'STUDENT' && params.studentJoinClassCode?.trim()) {
           try {
-            const clsLabel = await supabaseRepository.joinClassroomByCode(
+            const clsLabel = await supabaseRepository.requestJoinClassroom(
               params.studentJoinClassCode
             );
-            extraMsg = ` və ${clsLabel} sinfinə qoşuldunuz`;
+            extraMsg = ` və ${clsLabel} sinfinə qoşulma istəyiniz müəllimə göndərildi (müəllim icazə verdikdən sonra aktiv olacaq)`;
           } catch (joinErr) {
             setErrorMessage(
               `Kabinet yaradıldı, lakin sinif kodunda xəta oldu: ${(joinErr as Error).message}`
@@ -615,6 +749,8 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         } catch {
           // ignore
         }
+        clearPendingAuthIntent();
+        setHasPreselectedRegistrationRole(false);
         setActiveTabState('dashboard');
         if (typeof window !== 'undefined' && window.location.pathname !== '/') {
           window.history.replaceState(null, '', '/');
@@ -693,20 +829,40 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const createClassroom = useCallback(
-    async (params: { name: string; gradeLevel: string; subject: string }) => {
+    async (params: {
+      name: string;
+      gradeLevel: string;
+      subject: string;
+      joinCode?: string;
+    }): Promise<boolean> => {
       clearMessages();
       const teacherName = profile?.fullName || 'Müəllim';
+      const customCode = params.joinCode?.trim().toUpperCase();
+      if (customCode && !CLASS_CODE_REGEX.test(customCode)) {
+        setErrorMessage(
+          'Sinif kodu 5 simvoldan ibarət olmalıdır (yalnız A–Z hərfləri və 0–9 rəqəmləri, məs: B8A4K).'
+        );
+        return false;
+      }
       if (isDemoMode) {
         if (!params.name.trim() || !params.gradeLevel.trim() || !params.subject.trim()) {
           setErrorMessage('Sinif adı, səviyyə və fənn daxil edilməlidir.');
-          return;
+          return false;
         }
+        const existingCodes = demoClassrooms.map((c) => c.joinCode.toUpperCase());
+        if (customCode && existingCodes.includes(customCode)) {
+          setErrorMessage(
+            `Bu 5 simvollu sinif kodu (${customCode}) artıq başqa sinif tərəfindən istifadə olunur.`
+          );
+          return false;
+        }
+        const finalJoinCode = customCode || generate5CharClassCode(existingCodes);
         const newCls: Classroom = {
           id: makeId('demo_cls'),
           name: params.name.trim(),
           gradeLevel: params.gradeLevel.trim(),
           subject: params.subject.trim(),
-          joinCode: 'ET' + Math.floor(1000 + Math.random() * 8999),
+          joinCode: finalJoinCode,
           teacherId: DEMO_TEACHER_PROFILE.userId,
           teacherName,
           lessonCount: 0,
@@ -720,43 +876,169 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           createdAtMillis: Date.now(),
         };
         setDemoClassrooms((prev) => [newCls, ...prev]);
-        setActionMessage(`${newCls.name} sinfi yaradıldı! Kod: ${newCls.joinCode}`);
-        return;
+        setActionMessage(`${newCls.name} sinfi yaradıldı! Individual kod: ${newCls.joinCode}`);
+        return true;
       }
       setIsBusy(true);
       try {
-        const cls = await supabaseRepository.createClassroom({ ...params, teacherName });
+        const cls = await supabaseRepository.createClassroom({
+          ...params,
+          joinCode: customCode,
+          teacherName,
+        });
         await refreshLiveData();
-        setActionMessage(`Sinif yaradıldı! Qoşulma kodu: ${cls.joinCode}`);
+        setActionMessage(`Sinif yaradıldı! Individual qoşulma kodu: ${cls.joinCode}`);
+        return true;
       } catch (err) {
         setErrorMessage((err as Error).message);
+        return false;
       } finally {
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode, profile, refreshLiveData]
+    [clearMessages, isDemoMode, demoClassrooms, profile, refreshLiveData]
   );
 
   const joinClassroomByCode = useCallback(
     async (joinCode: string) => {
       clearMessages();
       if (!profile) return;
+      const code = joinCode.trim().toUpperCase();
+      if (!/^[A-Z0-9]{5,10}$/.test(code)) {
+        setErrorMessage('Sinif kodu 5 simvoldan ibarət olmalıdır (məs: B8A4K).');
+        return;
+      }
       if (isDemoMode) {
-        setActionMessage('Demo rejimində 8A (Biologiya) sinfinə qoşulmusunuz.');
+        const target = demoClassrooms.find((c) => c.joinCode.toUpperCase() === code);
+        if (!target) {
+          const hint = demoClassrooms[0]?.joinCode || 'B8A4K';
+          setErrorMessage(
+            `Bu sinif kodu (${code}) ilə sinif tapılmadı. Demo sinif kodu: ${hint}`
+          );
+          return;
+        }
+        if (target.studentIds.includes(profile.userId)) {
+          setErrorMessage(`Siz artıq ${target.name} (${target.subject}) sinfinin üzvüsünüz.`);
+          return;
+        }
+        const existingReq = demoJoinRequests.find(
+          (r) => r.classId === target.id && r.studentId === profile.userId
+        );
+        if (existingReq?.status === 'PENDING') {
+          setErrorMessage(
+            `${target.name} (${target.subject}) sinfinə qoşulma istəyiniz artıq göndərilib. Müəllimin icazəsi gözlənilir.`
+          );
+          return;
+        }
+        const newReq: ClassroomJoinRequest = {
+          id: existingReq?.id ?? makeId('demo_req'),
+          classId: target.id,
+          className: target.name,
+          subject: target.subject,
+          gradeLevel: target.gradeLevel,
+          teacherId: target.teacherId,
+          studentId: profile.userId,
+          studentName: profile.fullName,
+          studentEmail: profile.email,
+          studentGradeLevel: profile.gradeLevel || '',
+          studentLinkCode: profile.studentLinkCode,
+          status: 'PENDING',
+          createdAtMillis: Date.now(),
+        };
+        setDemoJoinRequests((prev) => [
+          newReq,
+          ...prev.filter((r) => r.id !== newReq.id),
+        ]);
+        setActionMessage(
+          `${target.name} (${target.subject}) sinfi tapıldı və qoşulma istəyiniz müəllimə göndərildi. Müəllim icazə verdikdən sonra sinif aktiv olacaq.`
+        );
         return;
       }
       setIsBusy(true);
       try {
-        const label = await supabaseRepository.joinClassroomByCode(joinCode);
+        const label = await supabaseRepository.requestJoinClassroom(code);
         await refreshLiveData();
-        setActionMessage(`${label} sinfinə qoşuldunuz!`);
+        setActionMessage(
+          `${label} sinfi tapıldı və qoşulma istəyiniz müəllimə göndərildi! Müəllim icazə verdikdən sonra sinfə daxil ola biləcəksiniz.`
+        );
       } catch (err) {
         setErrorMessage((err as Error).message);
       } finally {
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode, profile, refreshLiveData]
+    [clearMessages, isDemoMode, profile, demoClassrooms, demoJoinRequests, refreshLiveData]
+  );
+
+  const respondToJoinRequest = useCallback(
+    async (requestId: string, approve: boolean) => {
+      clearMessages();
+      if (isDemoMode) {
+        const req = demoJoinRequests.find((r) => r.id === requestId);
+        if (!req) return;
+        setDemoJoinRequests((prev) =>
+          prev.map((r) =>
+            r.id === requestId
+              ? {
+                  ...r,
+                  status: approve ? 'APPROVED' : 'REJECTED',
+                  respondedAtMillis: Date.now(),
+                }
+              : r
+          )
+        );
+        if (approve) {
+          setDemoClassrooms((prev) =>
+            prev.map((c) =>
+              c.id === req.classId
+                ? {
+                    ...c,
+                    studentIds: Array.from(new Set([...c.studentIds, req.studentId])),
+                    memberUids: Array.from(new Set([...c.memberUids, req.studentId])),
+                    studentNames: { ...c.studentNames, [req.studentId]: req.studentName },
+                  }
+                : c
+            )
+          );
+          setDemoLessons((prev) =>
+            prev.map((l) =>
+              l.classId === req.classId
+                ? { ...l, memberUids: Array.from(new Set([...l.memberUids, req.studentId])) }
+                : l
+            )
+          );
+          setDemoAssignments((prev) =>
+            prev.map((a) =>
+              a.classId === req.classId
+                ? { ...a, memberUids: Array.from(new Set([...a.memberUids, req.studentId])) }
+                : a
+            )
+          );
+          setDemoQuizzes((prev) =>
+            prev.map((q) =>
+              q.classId === req.classId
+                ? { ...q, memberUids: Array.from(new Set([...q.memberUids, req.studentId])) }
+                : q
+            )
+          );
+          setActionMessage(`${req.studentName} ${req.className} sinfinə qəbul edildi!`);
+        } else {
+          setActionMessage(`${req.studentName} üzrə qoşulma istəyi rədd edildi.`);
+        }
+        return;
+      }
+      setIsBusy(true);
+      try {
+        const msg = await supabaseRepository.respondToJoinRequest(requestId, approve);
+        await refreshLiveData();
+        setActionMessage(msg);
+      } catch (err) {
+        setErrorMessage((err as Error).message);
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [clearMessages, isDemoMode, demoJoinRequests, refreshLiveData]
   );
 
   const addStudentByLinkCode = useCallback(
@@ -1381,6 +1663,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     errorMessage,
     clearMessages,
     classrooms,
+    classroomJoinRequests,
     lessons,
     assignments,
     submissions,
@@ -1390,6 +1673,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     unreadNotificationsCount,
     preferredOnboardingRole,
     setPreferredOnboardingRole,
+    hasPreselectedRegistrationRole,
     loginWithGoogle,
     enterDemoMode,
     switchDemoRole,
@@ -1400,6 +1684,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     updateProfile,
     createClassroom,
     joinClassroomByCode,
+    respondToJoinRequest,
     addStudentByLinkCode,
     logLesson,
     createAssignment,

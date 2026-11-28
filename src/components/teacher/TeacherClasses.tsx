@@ -2,22 +2,28 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  Check,
   CheckCircle2,
+  Clock,
   Download,
   FilePlus2,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { useEduTrack } from '../../context/EduTrackContext';
 import { formatDateTimeAz } from '../../lib/analytics';
 import { exportClassroomCsvReport, printHtmlReport } from '../../lib/exportUtils';
 import {
   ASSIGNMENT_TYPE_LABELS,
+  CLASS_CODE_REGEX,
+  generate5CharClassCode,
   isReviewQuizUnlocked,
   type Classroom,
   type QuizAttempt,
@@ -39,12 +45,14 @@ export const TeacherClasses: React.FC = () => {
   const {
     profile,
     classrooms,
+    classroomJoinRequests,
     lessons,
     assignments,
     submissions,
     quizzes,
     quizAttempts,
     createClassroom,
+    respondToJoinRequest,
     addStudentByLinkCode,
     logLesson,
     grantQuizRetry,
@@ -60,6 +68,9 @@ export const TeacherClasses: React.FC = () => {
   const [newClassName, setNewClassName] = useState('');
   const [newGradeLevel, setNewGradeLevel] = useState('');
   const [newSubject, setNewSubject] = useState(profile?.subject ?? '');
+  const [newJoinCode, setNewJoinCode] = useState(() =>
+    generate5CharClassCode(classrooms.map((c) => c.joinCode))
+  );
 
   const [createAsgOpen, setCreateAsgOpen] = useState(false);
   const [createQuizOpen, setCreateQuizOpen] = useState(false);
@@ -85,16 +96,29 @@ export const TeacherClasses: React.FC = () => {
     [classrooms, selectedClassId]
   );
 
+  const pendingJoinRequests = useMemo(
+    () => classroomJoinRequests.filter((r) => r.status === 'PENDING'),
+    [classroomJoinRequests]
+  );
+
+  const openCreateClassModal = () => {
+    setNewJoinCode(generate5CharClassCode(classrooms.map((c) => c.joinCode)));
+    setCreateClassOpen(true);
+  };
+
   const handleCreateClassroom = async (e: React.FormEvent) => {
     e.preventDefault();
-    await createClassroom({
+    const ok = await createClassroom({
       name: newClassName,
       gradeLevel: newGradeLevel,
       subject: newSubject,
+      joinCode: newJoinCode,
     });
-    setNewClassName('');
-    setNewGradeLevel('');
-    setCreateClassOpen(false);
+    if (ok) {
+      setNewClassName('');
+      setNewGradeLevel('');
+      setCreateClassOpen(false);
+    }
   };
 
   if (!selectedClass) {
@@ -111,7 +135,7 @@ export const TeacherClasses: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => setCreateClassOpen(true)}
+            onClick={openCreateClassModal}
             className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-700"
           >
             <Plus className="h-4 w-4" />
@@ -119,15 +143,78 @@ export const TeacherClasses: React.FC = () => {
           </button>
         </div>
 
+        {/* Pending Join Requests Across All Classes */}
+        {pendingJoinRequests.length > 0 && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5 shadow-xs dark:border-amber-800/70 dark:bg-amber-950/30">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500 text-white">
+                  <Clock className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="font-display text-sm font-bold text-amber-950 dark:text-amber-100">
+                    Sinfə Qoşulma İstəkləri ({pendingJoinRequests.length})
+                  </h3>
+                  <p className="text-xs text-amber-800/80 dark:text-amber-300/80">
+                    Şagirdlər 5 simvollu sinif kodu ilə müraciət ediblər — daxil olmaları üçün icazə verin
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              {pendingJoinRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white p-3.5 shadow-2xs dark:border-amber-800/60 dark:bg-slate-900"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                        {req.studentName}
+                      </span>
+                      <StatusBadge label={`${req.className} • ${req.subject}`} variant="blue" />
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {req.studentGradeLevel ? `Sinif: ${req.studentGradeLevel} • ` : ''}
+                      {req.studentLinkCode ? `Şagird kodu: ${req.studentLinkCode} • ` : ''}
+                      {formatDateTimeAz(req.createdAtMillis)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => respondToJoinRequest(req.id, true)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      İcazə ver
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => respondToJoinRequest(req.id, false)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-300"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Rədd et
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {classrooms.length === 0 ? (
           <EmptyState
             icon={<BookOpen className="h-6 w-6" />}
             title="Hələ sinifiniz yoxdur"
-            description="Yeni sinif yaradaraq qoşulma kodunu şagirdlərə göndərə bilərsiniz."
+            description="Yeni sinif yaradaraq 5 simvollu fərdi qoşulma kodunu şagirdlərə göndərə bilərsiniz."
             action={
               <button
                 type="button"
-                onClick={() => setCreateClassOpen(true)}
+                onClick={openCreateClassModal}
                 className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white"
               >
                 İlk Sinfi Yarat
@@ -136,60 +223,70 @@ export const TeacherClasses: React.FC = () => {
           />
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {classrooms.map((cls) => (
-              <div
-                key={cls.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-blue-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900 dark:hover:border-blue-700"
-              >
-                <div className="space-y-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="inline-block rounded-lg bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">
-                        {cls.gradeLevel}-ci sinif
-                      </span>
-                      <h3 className="mt-2 font-display text-lg font-bold text-slate-900 dark:text-white">
-                        {cls.name} — {cls.subject}
-                      </h3>
-                    </div>
-                    <CopyCodeChip label="Kod" code={cls.joinCode} />
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center dark:bg-slate-950/60">
-                    <div>
-                      <p className="font-display text-base font-bold text-slate-900 dark:text-white">
-                        {cls.studentIds.length}
-                      </p>
-                      <p className="text-[11px] text-slate-500">Şagird</p>
-                    </div>
-                    <div>
-                      <p className="font-display text-base font-bold text-slate-900 dark:text-white">
-                        {cls.assignmentIds.length}
-                      </p>
-                      <p className="text-[11px] text-slate-500">Tapşırıq</p>
-                    </div>
-                    <div>
-                      <p className="font-display text-base font-bold text-slate-900 dark:text-white">
-                        {cls.quizIds.length}
-                      </p>
-                      <p className="text-[11px] text-slate-500">Test</p>
-                    </div>
-                  </div>
-
-                  <LessonCycleStepper lessonCount={cls.lessonCount} />
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedClassId(cls.id);
-                    setDetailTab('students');
-                  }}
-                  className="mt-5 w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white transition hover:bg-blue-600 dark:bg-slate-800 dark:hover:bg-blue-600"
+            {classrooms.map((cls) => {
+              const clsPendingCount = pendingJoinRequests.filter((r) => r.classId === cls.id).length;
+              return (
+                <div
+                  key={cls.id}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-blue-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900 dark:hover:border-blue-700"
                 >
-                  Sinfi İdarə Et →
-                </button>
-              </div>
-            ))}
+                  <div className="space-y-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-block rounded-lg bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">
+                            {cls.gradeLevel}-ci sinif
+                          </span>
+                          {clsPendingCount > 0 && (
+                            <span className="inline-block rounded-lg bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                              +{clsPendingCount} istək
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="mt-2 font-display text-lg font-bold text-slate-900 dark:text-white">
+                          {cls.name} — {cls.subject}
+                        </h3>
+                      </div>
+                      <CopyCodeChip label="Kod" code={cls.joinCode} />
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center dark:bg-slate-950/60">
+                      <div>
+                        <p className="font-display text-base font-bold text-slate-900 dark:text-white">
+                          {cls.studentIds.length}
+                        </p>
+                        <p className="text-[11px] text-slate-500">Şagird</p>
+                      </div>
+                      <div>
+                        <p className="font-display text-base font-bold text-slate-900 dark:text-white">
+                          {cls.assignmentIds.length}
+                        </p>
+                        <p className="text-[11px] text-slate-500">Tapşırıq</p>
+                      </div>
+                      <div>
+                        <p className="font-display text-base font-bold text-slate-900 dark:text-white">
+                          {cls.quizIds.length}
+                        </p>
+                        <p className="text-[11px] text-slate-500">Test</p>
+                      </div>
+                    </div>
+
+                    <LessonCycleStepper lessonCount={cls.lessonCount} />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedClassId(cls.id);
+                      setDetailTab('students');
+                    }}
+                    className="mt-5 w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white transition hover:bg-blue-600 dark:bg-slate-800 dark:hover:bg-blue-600"
+                  >
+                    Sinfi İdarə Et →
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -197,7 +294,7 @@ export const TeacherClasses: React.FC = () => {
           open={createClassOpen}
           onClose={() => setCreateClassOpen(false)}
           title="Yeni Sinif Yarat"
-          subtitle="Sinif yaradıldıqdan sonra avtomatik qoşulma kodu veriləcək"
+          subtitle="Hər sinif üçün fərdi 5 xanalı sinif kodu təyin edin"
           maxWidthClass="max-w-md"
         >
           <form onSubmit={handleCreateClassroom} className="space-y-4">
@@ -240,6 +337,45 @@ export const TeacherClasses: React.FC = () => {
                 className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
               />
             </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Individual Sinif Kodu (5 xanalı) *
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  required
+                  minLength={5}
+                  maxLength={5}
+                  value={newJoinCode}
+                  onChange={(e) =>
+                    setNewJoinCode(
+                      e.target.value
+                        .toUpperCase()
+                        .replace(/[^A-Z0-9]/g, '')
+                        .slice(0, 5)
+                    )
+                  }
+                  placeholder="Məs: B8A4K"
+                  className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm font-bold tracking-widest uppercase dark:border-slate-700 dark:bg-slate-950"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setNewJoinCode(
+                      generate5CharClassCode([...classrooms.map((c) => c.joinCode), newJoinCode])
+                    )
+                  }
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Yenilə
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                5 simvol (A–Z, 0–9). Şagirdlər bu kodu yazdıqdan sonra sinfə giriş üçün sizdən icazə istəyəcəklər.
+              </p>
+            </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -250,8 +386,8 @@ export const TeacherClasses: React.FC = () => {
               </button>
               <button
                 type="submit"
-                disabled={isBusy}
-                className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
+                disabled={isBusy || !CLASS_CODE_REGEX.test(newJoinCode)}
+                className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
               >
                 Yarat
               </button>
@@ -270,6 +406,7 @@ export const TeacherClasses: React.FC = () => {
   const classSubmissions = submissions.filter((s) => s.classId === selectedClass.id);
   const classQuizzes = quizzes.filter((q) => q.classId === selectedClass.id);
   const classAttempts = quizAttempts.filter((a) => a.classId === selectedClass.id);
+  const classPendingRequests = pendingJoinRequests.filter((r) => r.classId === selectedClass.id);
 
   const studentRows = selectedClass.studentIds
     .map((sid) => {
@@ -402,6 +539,54 @@ export const TeacherClasses: React.FC = () => {
       {/* Tab 1: Students & Report */}
       {detailTab === 'students' && (
         <div className="space-y-5">
+          {classPendingRequests.length > 0 && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-800/70 dark:bg-amber-950/30">
+              <h3 className="mb-3 flex items-center gap-2 font-display text-sm font-bold text-amber-950 dark:text-amber-100">
+                <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                Bu sinfə qoşulmaq üçün icazə gözləyən şagirdlər ({classPendingRequests.length})
+              </h3>
+              <div className="space-y-2.5">
+                {classPendingRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white p-3 dark:border-amber-800/60 dark:bg-slate-900"
+                  >
+                    <div>
+                      <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                        {req.studentName}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {req.studentGradeLevel ? `Sinif: ${req.studentGradeLevel} • ` : ''}
+                        {req.studentLinkCode ? `Şagird kodu: ${req.studentLinkCode} • ` : ''}
+                        {formatDateTimeAz(req.createdAtMillis)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => respondToJoinRequest(req.id, true)}
+                        className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        İcazə ver
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => respondToJoinRequest(req.id, false)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-300"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        Rədd et
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="grid gap-4 lg:grid-cols-12">
             <form
               onSubmit={handleAddStudent}

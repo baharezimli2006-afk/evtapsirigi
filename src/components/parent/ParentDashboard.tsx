@@ -24,6 +24,7 @@ import {
 export const ParentDashboard: React.FC = () => {
   const {
     profile,
+    classrooms,
     assignments,
     submissions,
     quizAttempts,
@@ -32,6 +33,7 @@ export const ParentDashboard: React.FC = () => {
   } = useEduTrack();
 
   const [linkCodeInput, setLinkCodeInput] = useState('');
+  const [showChangeChildForm, setShowChangeChildForm] = useState(false);
 
   const childId = profile?.linkedStudentId ?? '';
   const childName = profile?.linkedStudentName ?? 'Övladınız';
@@ -55,6 +57,7 @@ export const ParentDashboard: React.FC = () => {
     if (!linkCodeInput.trim()) return;
     await linkParentToStudent(linkCodeInput);
     setLinkCodeInput('');
+    setShowChangeChildForm(false);
   };
 
   if (!childId) {
@@ -68,8 +71,9 @@ export const ParentDashboard: React.FC = () => {
             Övladınızın Hesabı ilə Əlaqə Qurun
           </h2>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-            Övladınızın şagird profilində göstərilən unikal əlaqə kodunu (məsələn:{' '}
-            <span className="font-mono font-bold">ST8A01</span>) aşağıdakı xanaya daxil edin.
+            Hər şagirdin özünəməxsus fərdi şagird kodu var. Övladınızın şagird profilində göstərilən
+            fərdi kodu (məsələn: <span className="font-mono font-bold">ST8A01</span>) aşağıdakı
+            xanaya daxil edin.
           </p>
           <form onSubmit={handleLink} className="mt-5 flex flex-wrap gap-3">
             <input
@@ -77,8 +81,8 @@ export const ParentDashboard: React.FC = () => {
               required
               value={linkCodeInput}
               onChange={(e) => setLinkCodeInput(e.target.value)}
-              placeholder="Şagird əlaqə kodu (ST...)"
-              className="min-w-48 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm uppercase outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
+              placeholder="Fərdi şagird kodu (ST...)"
+              className="min-w-48 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 font-mono text-sm uppercase outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
             />
             <button
               type="submit"
@@ -109,8 +113,28 @@ export const ParentDashboard: React.FC = () => {
             <p className="text-sm text-blue-100/90">
               Tapşırıqların icra vəziyyəti, müəllim rəyləri və test nəticələri real vaxtda
             </p>
+            {classrooms.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {classrooms.map((cls) => (
+                  <span
+                    key={cls.id}
+                    className="rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white"
+                  >
+                    {cls.name} • {cls.subject}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setShowChangeChildForm((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-bold text-white backdrop-blur-xs hover:bg-white/25"
+            >
+              <Link2 className="h-4 w-4" />
+              Şagird Kodunu Dəyiş
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -143,6 +167,28 @@ export const ParentDashboard: React.FC = () => {
             </button>
           </div>
         </div>
+        {showChangeChildForm && (
+          <form
+            onSubmit={handleLink}
+            className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl bg-white/15 p-3 backdrop-blur-sm"
+          >
+            <input
+              type="text"
+              required
+              value={linkCodeInput}
+              onChange={(e) => setLinkCodeInput(e.target.value)}
+              placeholder="Yeni fərdi şagird kodu (məs: ST8A01)"
+              className="min-w-52 flex-1 rounded-xl bg-white px-3.5 py-2 font-mono text-xs font-bold text-slate-900 uppercase placeholder:font-sans placeholder:font-medium placeholder:normal-case placeholder:text-slate-400 outline-none"
+            />
+            <button
+              type="submit"
+              disabled={isBusy}
+              className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-60"
+            >
+              {isBusy ? 'Yoxlanılır...' : 'Əlaqələndir'}
+            </button>
+          </form>
+        )}
       </div>
 
       {/* KPI Cards */}

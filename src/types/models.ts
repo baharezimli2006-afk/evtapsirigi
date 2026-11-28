@@ -139,6 +139,50 @@ export interface Classroom {
   createdAtMillis?: number;
 }
 
+export type JoinRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export const JOIN_REQUEST_STATUS_LABELS: Record<JoinRequestStatus, string> = {
+  PENDING: 'Müəllimin icazəsi gözlənilir',
+  APPROVED: 'Təsdiqləndi',
+  REJECTED: 'Rədd edildi',
+};
+
+export interface ClassroomJoinRequest {
+  id: string;
+  classId: string;
+  className: string;
+  subject: string;
+  gradeLevel: string;
+  teacherId: string;
+  studentId: string;
+  studentName: string;
+  studentEmail: string;
+  studentGradeLevel: string;
+  studentLinkCode?: string;
+  status: JoinRequestStatus;
+  createdAtMillis: number;
+  respondedAtMillis?: number;
+}
+
+export const CLASS_CODE_REGEX = /^[A-Z0-9]{5}$/;
+
+export function generate5CharClassCode(existingCodes: string[] = []): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const taken = new Set(existingCodes.map((c) => c.trim().toUpperCase()));
+  for (let attempt = 0; attempt < 30; attempt++) {
+    let code = '';
+    for (let i = 0; i < 5; i++) {
+      code += chars[Math.floor(Math.random() * chars.length)];
+    }
+    if (!taken.has(code)) return code;
+  }
+  let fallback = '';
+  for (let i = 0; i < 5; i++) {
+    fallback += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return fallback;
+}
+
 export function lessonsUntilNextReview(lessonCount: number): number {
   const mod = lessonCount % 5;
   if (lessonCount > 0 && mod === 0) return 0;

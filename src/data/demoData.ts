@@ -1,6 +1,7 @@
 import type {
   Assignment,
   Classroom,
+  ClassroomJoinRequest,
   Lesson,
   NotificationItem,
   Quiz,
@@ -60,7 +61,7 @@ export const INITIAL_DEMO_CLASSROOMS: Classroom[] = [
     name: '8A',
     gradeLevel: '8',
     subject: 'Biologiya',
-    joinCode: 'BIO8A5',
+    joinCode: 'B8A4K',
     teacherId: DEMO_TEACHER_ID,
     teacherName: 'Nigar Məmmədova',
     lessonCount: 5,
@@ -75,6 +76,24 @@ export const INITIAL_DEMO_CLASSROOMS: Classroom[] = [
     assignmentIds: ['demo_asg_1', 'demo_asg_2'],
     quizIds: ['demo_quiz_1'],
     lessonIds: ['demo_l1', 'demo_l2', 'demo_l3', 'demo_l4', 'demo_l5'],
+  },
+];
+
+export const INITIAL_DEMO_JOIN_REQUESTS: ClassroomJoinRequest[] = [
+  {
+    id: 'demo_req_1',
+    classId: DEMO_CLASS_ID,
+    className: '8A',
+    subject: 'Biologiya',
+    gradeLevel: '8',
+    teacherId: DEMO_TEACHER_ID,
+    studentId: 'demo_student_elvin',
+    studentName: 'Elvin Quliyev',
+    studentEmail: 'elvin.quliyev@edutrack.az',
+    studentGradeLevel: '8A',
+    studentLinkCode: 'ST8A09',
+    status: 'PENDING',
+    createdAtMillis: now - 3_600_000,
   },
 ];
 

@@ -24,6 +24,7 @@ export const TeacherDashboard: React.FC = () => {
   const {
     profile,
     classrooms,
+    classroomJoinRequests,
     assignments,
     submissions,
     quizzes,
@@ -34,6 +35,7 @@ export const TeacherDashboard: React.FC = () => {
   const [assignmentModalOpen, setAssignmentModalOpen] = useState(false);
 
   const totalStudents = new Set(classrooms.flatMap((c) => c.studentIds)).size;
+  const pendingJoinRequests = classroomJoinRequests.filter((r) => r.status === 'PENDING');
   const pendingSubmissions = submissions.filter(
     (s) => s.status === 'SUBMITTED' || s.status === 'RESUBMITTED'
   );
@@ -79,6 +81,31 @@ export const TeacherDashboard: React.FC = () => {
         </div>
       </div>
 
+      {/* Pending Classroom Join Requests Banner */}
+      {pendingJoinRequests.length > 0 && (
+        <div
+          onClick={() => setActiveTab('classes')}
+          className="flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-5 py-3.5 transition hover:border-amber-300 dark:border-amber-800/80 dark:bg-amber-950/40"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500 text-white">
+              <Users className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="font-display text-sm font-bold text-amber-950 dark:text-amber-100">
+                {pendingJoinRequests.length} şagird sinfə daxil olmaq üçün icazə gözləyir
+              </p>
+              <p className="text-xs text-amber-800/90 dark:text-amber-300/90">
+                Siniflər bölməsindən təsdiqləyərək şagirdləri sinfə qəbul edin.
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white">
+            İcazə Ver <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </div>
+      )}
+
       {/* KPI Metrics */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
@@ -92,7 +119,11 @@ export const TeacherDashboard: React.FC = () => {
         <StatCard
           title="Ümumi Şagirdlər"
           value={totalStudents}
-          subtitle="Qeydiyyatlı şagird sayı"
+          subtitle={
+            pendingJoinRequests.length > 0
+              ? `+${pendingJoinRequests.length} gözləyən icazə istəyi`
+              : 'Qeydiyyatlı şagird sayı'
+          }
           icon={<Users className="h-5 w-5" />}
           accent="violet"
           onClick={() => setActiveTab('classes')}

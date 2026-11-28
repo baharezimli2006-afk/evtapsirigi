@@ -34,6 +34,7 @@ export const AuthScreen: React.FC = () => {
     clearMessages,
   } = useEduTrack();
 
+  const [authTab, setAuthTab] = useState<'REGISTER' | 'LOGIN'>('REGISTER');
   const [setupOpen, setSetupOpen] = useState(false);
   const [supabaseUrl, setSupabaseUrl] = useState('');
   const [supabaseAnonKey, setSupabaseAnonKey] = useState('');
@@ -44,14 +45,16 @@ export const AuthScreen: React.FC = () => {
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const callbackPreview = `${currentOrigin || 'https://sizin-sayt.vercel.app'}/auth/callback`;
 
-  const handleGoogleAction = async (role?: UserRole) => {
+  const handleGoogleAction = async (mode: 'REGISTER' | 'LOGIN', role?: UserRole) => {
     const targetRole = role ?? preferredOnboardingRole;
-    setPreferredOnboardingRole(targetRole);
+    if (mode === 'REGISTER') {
+      setPreferredOnboardingRole(targetRole);
+    }
     if (!isSupabaseConfigured) {
       setSetupOpen(true);
       return;
     }
-    await loginWithGoogle(targetRole);
+    await loginWithGoogle(mode === 'REGISTER' ? targetRole : undefined, mode);
   };
 
   const handleSaveRuntimeConfig = (e: React.FormEvent) => {
@@ -94,28 +97,35 @@ export const AuthScreen: React.FC = () => {
   const registrationRoles: Array<{
     role: UserRole;
     label: string;
+    shortLabel: string;
     hint: string;
     icon: React.ReactNode;
   }> = [
     {
       role: 'STUDENT',
       label: 'Şagird Qeydiyyatı',
+      shortLabel: 'Şagird',
       hint: 'Siniflərə qoşul, tapşırıq və testləri işlə',
       icon: <GraduationCap className="h-4 w-4" />,
     },
     {
       role: 'TEACHER',
       label: 'Müəllim Qeydiyyatı',
+      shortLabel: 'Müəllim',
       hint: 'Sinif yarat, tapşırıq paylaş və qiymətləndir',
       icon: <BookOpen className="h-4 w-4" />,
     },
     {
       role: 'PARENT',
       label: 'Valideyn Qeydiyyatı',
+      shortLabel: 'Valideyn',
       hint: 'Övladının nəticələrini canlı izlə',
       icon: <Users className="h-4 w-4" />,
     },
   ];
+
+  const selectedRoleShortLabel =
+    registrationRoles.find((r) => r.role === preferredOnboardingRole)?.shortLabel || 'Şagird';
 
   const demoCards: Array<{
     role: UserRole;
@@ -213,47 +223,94 @@ export const AuthScreen: React.FC = () => {
               izləyir.
             </p>
 
-            {/* Role Selector for Google Registration */}
-            <div className="space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                1. Qeydiyyat rolunu seçin:
-              </p>
-              <div className="grid gap-2.5 sm:grid-cols-3">
-                {registrationRoles.map((item) => {
-                  const active = preferredOnboardingRole === item.role;
-                  return (
-                    <button
-                      key={item.role}
-                      type="button"
-                      onClick={() => setPreferredOnboardingRole(item.role)}
-                      className={`flex flex-col items-start rounded-2xl border p-3 text-left transition ${
-                        active
-                          ? 'border-blue-600 bg-blue-50/90 ring-2 ring-blue-600/20 dark:border-blue-500 dark:bg-blue-950/50'
-                          : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`flex h-7 w-7 items-center justify-center rounded-lg ${
-                            active
-                              ? 'bg-blue-600 text-white'
-                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                          }`}
-                        >
-                          {item.icon}
-                        </span>
-                        <span className="font-display text-xs font-bold text-slate-900 dark:text-white">
-                          {item.label}
-                        </span>
-                      </div>
-                      <span className="mt-1.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                        {item.hint}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+            {/* Auth Mode Tabs: Yeni Qeydiyyat vs Mövcud Hesabla Giriş */}
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-1 dark:border-slate-800 dark:bg-slate-950/70">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('REGISTER');
+                  clearMessages();
+                }}
+                className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+                  authTab === 'REGISTER'
+                    ? 'bg-white text-blue-700 shadow-xs dark:bg-slate-800 dark:text-blue-300'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                }`}
+              >
+                Yeni Qeydiyyat (Rol Seç)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('LOGIN');
+                  clearMessages();
+                }}
+                className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+                  authTab === 'LOGIN'
+                    ? 'bg-white text-blue-700 shadow-xs dark:bg-slate-800 dark:text-blue-300'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                }`}
+              >
+                Mövcud Hesabla Giriş
+              </button>
             </div>
+
+            {authTab === 'REGISTER' ? (
+              <div className="space-y-2.5">
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  1. Qeydiyyat rolunu seçin (hər e-poçt yalnız 1 rola bağlanır):
+                </p>
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  {registrationRoles.map((item) => {
+                    const active = preferredOnboardingRole === item.role;
+                    return (
+                      <button
+                        key={item.role}
+                        type="button"
+                        onClick={() => setPreferredOnboardingRole(item.role)}
+                        className={`flex flex-col items-start rounded-2xl border p-3 text-left transition ${
+                          active
+                            ? 'border-blue-600 bg-blue-50/90 ring-2 ring-blue-600/20 dark:border-blue-500 dark:bg-blue-950/50'
+                            : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                              active
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            {item.icon}
+                          </span>
+                          <span className="font-display text-xs font-bold text-slate-900 dark:text-white">
+                            {item.label}
+                          </span>
+                        </div>
+                        <span className="mt-1.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                          {item.hint}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {preferredOnboardingRole === 'TEACHER' && (
+                  <p className="rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2 text-xs font-medium text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/40 dark:text-amber-200">
+                    Qeyd: Müəllim kimi yalnız sonu <strong>.edu</strong> və ya{' '}
+                    <strong>.edu.az</strong> ilə bitən rəsmi təhsil Google hesabları (məs:
+                    ad@code.edu.az) qeydiyyat yarada bilər.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 text-xs leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-300">
+                Əvvəl Google hesabınızla qeydiyyatdan keçmisinizsə, birbaşa aşağıdakı düymə ilə
+                daxil olun — sistem sizi avtomatik olaraq öz təsdiqlənmiş rolunuzun (
+                <strong>Müəllim</strong>, <strong>Şagird</strong> və ya{' '}
+                <strong>Valideyn</strong>) kabinetinə yönləndirəcək.
+              </div>
+            )}
 
             {errorMessage && (
               <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/70 dark:text-red-200">
@@ -272,7 +329,7 @@ export const AuthScreen: React.FC = () => {
               <button
                 type="button"
                 disabled={isBusy}
-                onClick={() => handleGoogleAction()}
+                onClick={() => handleGoogleAction(authTab)}
                 className="inline-flex min-h-12 items-center justify-center gap-3 rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700 disabled:opacity-50"
               >
                 <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
@@ -281,7 +338,11 @@ export const AuthScreen: React.FC = () => {
                     d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81"
                   />
                 </svg>
-                {isBusy ? 'Google ilə yönləndirilir...' : 'Google ilə daxil ol'}
+                {isBusy
+                  ? 'Google ilə yönləndirilir...'
+                  : authTab === 'REGISTER'
+                    ? `${selectedRoleShortLabel} kimi Google ilə daxil ol`
+                    : 'Google ilə daxil ol'}
               </button>
 
               {!isSupabaseConfigured && (

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookOpen, CheckCircle2, GraduationCap, LogOut, ShieldCheck, Users } from 'lucide-react';
 import { useEduTrack } from '../../context/EduTrackContext';
+import { isTeacherEduEmail } from '../../lib/supabase';
 import type { UserRole } from '../../types/models';
 
 export const RoleOnboardingScreen: React.FC = () => {
@@ -8,6 +9,7 @@ export const RoleOnboardingScreen: React.FC = () => {
     authUser,
     profile,
     preferredOnboardingRole,
+    hasPreselectedRegistrationRole,
     completeOnboarding,
     exitAppSession,
     isBusy,
@@ -26,13 +28,41 @@ export const RoleOnboardingScreen: React.FC = () => {
     authUser?.email?.split('@')[0] ||
     '';
 
-  const [role, setRole] = useState<UserRole>(preferredOnboardingRole);
+  const userEmail = authUser?.email || profile?.email || '';
+  const canRegisterAsTeacher = isTeacherEduEmail(userEmail);
+
+  const [role, setRole] = useState<UserRole>(
+    preferredOnboardingRole === 'TEACHER' && !canRegisterAsTeacher
+      ? 'STUDENT'
+      : preferredOnboardingRole
+  );
+  const [allowRoleChange, setAllowRoleChange] = useState<boolean>(
+    !hasPreselectedRegistrationRole || (preferredOnboardingRole === 'TEACHER' && !canRegisterAsTeacher)
+  );
   const [fullName, setFullName] = useState(googleName);
   const [teacherCode, setTeacherCode] = useState('');
   const [subject, setSubject] = useState('');
   const [gradeLevel, setGradeLevel] = useState('');
   const [studentJoinClassCode, setStudentJoinClassCode] = useState('');
   const [parentChildCode, setParentChildCode] = useState('');
+
+  useEffect(() => {
+    if (preferredOnboardingRole === 'TEACHER' && !canRegisterAsTeacher) {
+      setRole('STUDENT');
+      setAllowRoleChange(true);
+    } else {
+      setRole(preferredOnboardingRole);
+    }
+  }, [preferredOnboardingRole, canRegisterAsTeacher]);
+
+  useEffect(() => {
+    if (
+      hasPreselectedRegistrationRole &&
+      !(preferredOnboardingRole === 'TEACHER' && !canRegisterAsTeacher)
+    ) {
+      setAllowRoleChange(false);
+    }
+  }, [hasPreselectedRegistrationRole, preferredOnboardingRole, canRegisterAsTeacher]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,6 +97,8 @@ export const RoleOnboardingScreen: React.FC = () => {
       icon: <Users className="h-5 w-5" />,
     },
   ];
+
+  const selectedRoleInfo = roles.find((r) => r.id === role) || roles[0];
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10 dark:bg-slate-950">
@@ -117,40 +149,81 @@ export const RoleOnboardingScreen: React.FC = () => {
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-5">
-          <div className="grid gap-3 sm:grid-cols-3">
-            {roles.map((r) => {
-              const selected = role === r.id;
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => {
-                    setRole(r.id);
-                    clearMessages();
-                  }}
-                  className={`flex flex-col items-start rounded-2xl border p-4 text-left transition ${
-                    selected
-                      ? 'border-blue-600 bg-blue-50/80 ring-2 ring-blue-600/20 dark:border-blue-500 dark:bg-blue-950/50'
-                      : 'border-slate-200 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700'
-                  }`}
-                >
-                  <div
-                    className={`flex h-9 w-9 items-center justify-center rounded-lg ${
-                      selected
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                    }`}
-                  >
-                    {r.icon}
-                  </div>
-                  <span className="mt-3 font-display text-sm font-bold text-slate-900 dark:text-white">
-                    {r.label}
-                  </span>
-                  <span className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{r.desc}</span>
-                </button>
-              );
-            })}
-          </div>
+          {!allowRoleChange ? (
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-blue-50/80 p-4 dark:border-blue-800 dark:bg-blue-950/40">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white">
+                  {selectedRoleInfo.icon}
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-blue-900 dark:text-blue-200">
+                    Seçilmiş qeydiyyat rolu: {selectedRoleInfo.label}
+                  </p>
+                  <p className="text-[11px] text-blue-700 dark:text-blue-300">
+                    Bu Google e-poçtu yalnız bu rola bağlanacaq və sonradan dəyişdirilə bilməz.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAllowRoleChange(true)}
+                className="shrink-0 rounded-lg border border-blue-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:bg-slate-900 dark:text-blue-300"
+              >
+                Dəyiş
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="grid gap-3 sm:grid-cols-3">
+                {roles.map((r) => {
+                  const selected = role === r.id;
+                  const disabledTeacher = r.id === 'TEACHER' && !canRegisterAsTeacher;
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      disabled={disabledTeacher}
+                      onClick={() => {
+                        if (disabledTeacher) return;
+                        setRole(r.id);
+                        clearMessages();
+                      }}
+                      className={`flex flex-col items-start rounded-2xl border p-4 text-left transition ${
+                        disabledTeacher
+                          ? 'cursor-not-allowed border-slate-200 bg-slate-100/70 opacity-60 dark:border-slate-800 dark:bg-slate-900/50'
+                          : selected
+                            ? 'border-blue-600 bg-blue-50/80 ring-2 ring-blue-600/20 dark:border-blue-500 dark:bg-blue-950/50'
+                            : 'border-slate-200 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700'
+                      }`}
+                    >
+                      <div
+                        className={`flex h-9 w-9 items-center justify-center rounded-lg ${
+                          selected
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {r.icon}
+                      </div>
+                      <span className="mt-3 font-display text-sm font-bold text-slate-900 dark:text-white">
+                        {r.label}
+                      </span>
+                      <span className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                        {disabledTeacher ? 'Yalnız .edu / .edu.az mail tələb olunur' : r.desc}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {!canRegisterAsTeacher && (
+                <p className="rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2 text-[11px] font-medium text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/40 dark:text-amber-200">
+                  Müəllim qeydiyyatı yalnız <strong>.edu</strong> və ya <strong>.edu.az</strong>{' '}
+                  ilə bitən hesablar üçündür. Hazırkı hesabınız ({userEmail}) Şagird və ya Valideyn
+                  kimi qeydiyyatdan keçə bilər.
+                </p>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -217,15 +290,26 @@ export const RoleOnboardingScreen: React.FC = () => {
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Müəllimin Sinif Kodu (ixtiyari)
+                  Müəllimin 5 Xanalı Sinif Kodu (ixtiyari)
                 </label>
                 <input
                   type="text"
+                  maxLength={5}
                   value={studentJoinClassCode}
-                  onChange={(e) => setStudentJoinClassCode(e.target.value)}
-                  placeholder="Məs: ET4K2M"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm uppercase outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  onChange={(e) =>
+                    setStudentJoinClassCode(
+                      e.target.value
+                        .toUpperCase()
+                        .replace(/[^A-Z0-9]/g, '')
+                        .slice(0, 5)
+                    )
+                  }
+                  placeholder="Məs: B8A4K"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 font-mono text-sm font-bold tracking-wider uppercase outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 />
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  Kodu daxil etsəniz, sinfə qoşulma istəyiniz müəllimə göndəriləcək (müəllim icazə verdikdən sonra aktiv olacaq).
+                </p>
               </div>
             </div>
           )}

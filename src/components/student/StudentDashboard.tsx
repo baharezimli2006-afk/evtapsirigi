@@ -3,11 +3,13 @@ import {
   ArrowRight,
   Award,
   BookOpen,
+  CheckCircle2,
   CheckSquare,
   ClipboardList,
   Clock,
   GraduationCap,
-  Plus,
+  Send,
+  XCircle,
 } from 'lucide-react';
 import { useEduTrack } from '../../context/EduTrackContext';
 import { computeStudentAnalytics, daysRemainingLabel, formatDateTimeAz } from '../../lib/analytics';
@@ -23,6 +25,7 @@ export const StudentDashboard: React.FC = () => {
   const {
     profile,
     classrooms,
+    classroomJoinRequests,
     assignments,
     submissions,
     quizzes,
@@ -38,6 +41,14 @@ export const StudentDashboard: React.FC = () => {
   const summary = useMemo(
     () => computeStudentAnalytics(studentId, assignments, submissions, quizAttempts),
     [studentId, assignments, submissions, quizAttempts]
+  );
+
+  const myJoinRequests = useMemo(
+    () =>
+      classroomJoinRequests.filter(
+        (r) => r.studentId === studentId && r.status !== 'APPROVED'
+      ),
+    [classroomJoinRequests, studentId]
   );
 
   const subByAsg = useMemo(() => {
@@ -75,38 +86,123 @@ export const StudentDashboard: React.FC = () => {
               Xoş gəldin, {profile?.fullName}!
             </h2>
             <p className="text-sm text-blue-100/90">
-              {classrooms.length} sinifdə qeydiyyatdasınız • {pendingAssignments.length} gözləyən
+              {classrooms.length} təsdiqlənmiş sinif • {pendingAssignments.length} gözləyən
               tapşırıq • {activeQuizzes.length} aktiv təkrar testi
             </p>
             {profile?.studentLinkCode && (
-              <div className="pt-1">
-                <CopyCodeChip label="Valideyn/Müəllim əlaqə kodun" code={profile.studentLinkCode} />
+              <div className="space-y-1 pt-1">
+                <CopyCodeChip label="Fərdi şagird kodun (Valideyn üçün)" code={profile.studentLinkCode} />
+                <p className="text-[11px] text-blue-100/80">
+                  Valideyniniz bu fərdi kod ilə sizin nəticələrinizi görə bilər.
+                </p>
               </div>
             )}
           </div>
 
-          <form
-            onSubmit={handleJoin}
-            className="flex w-full max-w-sm items-center gap-2 rounded-2xl bg-white/15 p-2 backdrop-blur-sm"
-          >
-            <input
-              type="text"
-              value={joinCode}
-              onChange={(e) => setJoinCode(e.target.value)}
-              placeholder="Sinif kodu (məs: BIO8A5)"
-              className="min-w-0 flex-1 rounded-xl bg-white/95 px-3 py-2 text-xs font-semibold text-slate-900 uppercase placeholder:normal-case placeholder:text-slate-400 outline-none"
-            />
-            <button
-              type="submit"
-              disabled={isBusy}
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-300"
+          <div className="w-full max-w-sm space-y-1.5">
+            <form
+              onSubmit={handleJoin}
+              className="flex items-center gap-2 rounded-2xl bg-white/15 p-2 backdrop-blur-sm"
             >
-              <Plus className="h-4 w-4" />
-              Qoşul
-            </button>
-          </form>
+              <input
+                type="text"
+                maxLength={5}
+                value={joinCode}
+                onChange={(e) =>
+                  setJoinCode(
+                    e.target.value
+                      .toUpperCase()
+                      .replace(/[^A-Z0-9]/g, '')
+                      .slice(0, 5)
+                  )
+                }
+                placeholder="5 xanalı sinif kodu (B8A4K)"
+                className="min-w-0 flex-1 rounded-xl bg-white/95 px-3 py-2 font-mono text-xs font-bold tracking-wider text-slate-900 uppercase placeholder:font-sans placeholder:font-medium placeholder:tracking-normal placeholder:normal-case placeholder:text-slate-400 outline-none"
+              />
+              <button
+                type="submit"
+                disabled={isBusy || joinCode.trim().length < 5}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-300 disabled:opacity-60"
+              >
+                <Send className="h-3.5 w-3.5" />
+                İstək Göndər
+              </button>
+            </form>
+            <p className="px-1 text-[11px] text-blue-100/85">
+              Müəllimin verdiyi 5 simvollu sinif kodunu yazın — müəllim icazə verdikdən sonra sinif açılacaq.
+            </p>
+          </div>
         </div>
       </div>
+
+      {/* Classroom Join Requests & Enrolled Classrooms */}
+      {(myJoinRequests.length > 0 || classrooms.length > 0) && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+              Siniflərim və Qoşulma İstəkləri
+            </h3>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              {classrooms.length} aktiv • {myJoinRequests.filter((r) => r.status === 'PENDING').length} gözləyən
+            </span>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {classrooms.map((cls) => (
+              <div
+                key={cls.id}
+                className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/50 px-3.5 py-2.5 dark:border-emerald-900/60 dark:bg-emerald-950/20"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-display text-xs font-bold text-slate-900 dark:text-white">
+                    {cls.name} — {cls.subject}
+                  </p>
+                  <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                    Müəllim: {cls.teacherName} • Kod: {cls.joinCode}
+                  </p>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3 w-3" />
+                  Təsdiqlənib
+                </span>
+              </div>
+            ))}
+            {myJoinRequests.map((req) => {
+              const isPending = req.status === 'PENDING';
+              return (
+                <div
+                  key={req.id}
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 ${
+                    isPending
+                      ? 'border-amber-200 bg-amber-50/60 dark:border-amber-800/70 dark:bg-amber-950/30'
+                      : 'border-rose-200 bg-rose-50/60 dark:border-rose-800/70 dark:bg-rose-950/30'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-display text-xs font-bold text-slate-900 dark:text-white">
+                      {req.className} — {req.subject}
+                    </p>
+                    <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {isPending
+                        ? 'Müəllimin icazəsi gözlənilir'
+                        : 'Müəllim tərəfindən rədd edildi'}
+                    </p>
+                  </div>
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      isPending
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
+                        : 'bg-rose-100 text-rose-700 dark:bg-rose-900/60 dark:text-rose-200'
+                    }`}
+                  >
+                    {isPending ? <Clock className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+                    {isPending ? 'Gözləyir' : 'Rədd edildi'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* KPI Metrics */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

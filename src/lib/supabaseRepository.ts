@@ -1,24 +1,28 @@
 import type { RealtimeChannel, User } from '@supabase/supabase-js';
 import { mapSupabaseError, supabase } from './supabase';
-import type {
-  Assignment,
-  AssignmentType,
-  AttemptStatus,
-  Classroom,
-  Lesson,
-  NotificationItem,
-  NotificationType,
-  Quiz,
-  QuizAnswerKeyItem,
-  QuizAttempt,
-  QuizKey,
-  QuizQuestion,
-  ShowResultsMode,
-  StudentAnswerItem,
-  Submission,
-  SubmissionStatus,
-  UserProfile,
-  UserRole,
+import {
+  CLASS_CODE_REGEX,
+  generate5CharClassCode,
+  type Assignment,
+  type AssignmentType,
+  type AttemptStatus,
+  type Classroom,
+  type ClassroomJoinRequest,
+  type JoinRequestStatus,
+  type Lesson,
+  type NotificationItem,
+  type NotificationType,
+  type Quiz,
+  type QuizAnswerKeyItem,
+  type QuizAttempt,
+  type QuizKey,
+  type QuizQuestion,
+  type ShowResultsMode,
+  type StudentAnswerItem,
+  type Submission,
+  type SubmissionStatus,
+  type UserProfile,
+  type UserRole,
 } from '../types/models';
 
 function requireClient() {
@@ -107,6 +111,26 @@ function mapClassroom(row: Record<string, unknown>): Classroom {
     quizIds: Array.isArray(row.quiz_ids) ? row.quiz_ids.map(String) : [],
     lessonIds: Array.isArray(row.lesson_ids) ? row.lesson_ids.map(String) : [],
     createdAtMillis: isoToMillis(row.created_at),
+  };
+}
+
+function mapJoinRequest(row: Record<string, unknown>): ClassroomJoinRequest {
+  return {
+    id: String(row.id ?? ''),
+    classId: String(row.class_id ?? ''),
+    className: String(row.class_name ?? ''),
+    subject: String(row.subject ?? ''),
+    gradeLevel: String(row.grade_level ?? ''),
+    teacherId: String(row.teacher_id ?? ''),
+    studentId: String(row.student_id ?? ''),
+    studentName: String(row.student_name ?? ''),
+    studentEmail: String(row.student_email ?? ''),
+    studentGradeLevel: String(row.student_grade_level ?? ''),
+    studentLinkCode: row.student_link_code ? String(row.student_link_code) : undefined,
+    status: (row.status as JoinRequestStatus) ?? 'PENDING',
+    createdAtMillis: Number(row.created_at_millis ?? isoToMillis(row.created_at) ?? Date.now()),
+    respondedAtMillis:
+      typeof row.responded_at_millis === 'number' ? row.responded_at_millis : undefined,
   };
 }
 
@@ -326,6 +350,7 @@ async function fetchStudentParentIds(studentId: string): Promise<string[]> {
 
 export interface LiveEduTrackDataset {
   classrooms: Classroom[];
+  classroomJoinRequests: ClassroomJoinRequest[];
   lessons: Lesson[];
   assignments: Assignment[];
   submissions: Submission[];
@@ -473,8 +498,12 @@ export const supabaseRepository = {
 
   async fetchAllLiveData(userId: string): Promise<LiveEduTrackDataset> {
     const client = requireClient();
-    const [clsRes, lsnRes, asgRes, subRes, qzRes, attRes, ntfRes] = await Promise.all([
+    const [clsRes, reqRes, lsnRes, asgRes, subRes, qzRes, attRes, ntfRes] = await Promise.all([
       client.from('classrooms').select('*').order('created_at', { ascending: false }),
+      client
+        .from('classroom_join_requests')
+        .select('*')
+        .order('created_at_millis', { ascending: false }),
       client.from('lessons').select('*').order('lesson_number', { ascending: false }),
       client.from('assignments').select('*').order('due_at_millis', { ascending: true }),
       client.from('submissions').select('*').order('submitted_at_millis', { ascending: false }),
@@ -489,6 +518,7 @@ export const supabaseRepository = {
 
     const firstError =
       clsRes.error ||
+      reqRes.error ||
       lsnRes.error ||
       asgRes.error ||
       subRes.error ||
@@ -502,6 +532,9 @@ export const supabaseRepository = {
 
     return {
       classrooms: (clsRes.data ?? []).map((r) => mapClassroom(r as Record<string, unknown>)),
+      classroomJoinRequests: (reqRes.data ?? []).map((r) =>
+        mapJoinRequest(r as Record<string, unknown>)
+      ),
       lessons: (lsnRes.data ?? []).map((r) => mapLesson(r as Record<string, unknown>)),
       assignments: (asgRes.data ?? []).map((r) => mapAssignment(r as Record<string, unknown>)),
       submissions: (subRes.data ?? []).map((r) => mapSubmission(r as Record<string, unknown>)),
@@ -516,6 +549,11 @@ export const supabaseRepository = {
     const channel: RealtimeChannel = supabase
       .channel(`edutrack_live_${userId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'classrooms' }, onChange)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'classroom_join_requests' },
+        onChange
+      )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'lessons' }, onChange)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'assignments' }, onChange)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, onChange)
@@ -539,10 +577,10 @@ export const supabaseRepository = {
     gradeLevel: string;
     subject: string;
     teacherName: string;
+    joinCode?: string;
   }): Promise<Classroom> {
     const client = requireClient();
     const uid = await requireUid();
-    const classId = safeId('cls');
     const cleanName = params.name.trim().slice(0, 40);
     const cleanGrade = params.gradeLevel.trim().slice(0, 20);
     const cleanSubject = params.subject.trim().slice(0, 60);
@@ -551,46 +589,91 @@ export const supabaseRepository = {
     if (!cleanName || !cleanGrade || !cleanSubject) {
       throw new Error('Sinif adı, səviyyə və fənn daxil edilməlidir.');
     }
-    const joinCode = randomCode('ET');
 
-    const { data, error } = await client
-      .from('classrooms')
-      .insert({
-        id: classId,
-        name: cleanName,
-        grade_level: cleanGrade,
-        subject: cleanSubject,
-        join_code: joinCode,
-        teacher_id: uid,
-        teacher_name: cleanTeacher,
-        lesson_count: 0,
-        student_ids: [],
-        parent_ids: [],
-        member_uids: [uid],
-        student_names: {},
-        assignment_ids: [],
-        quiz_ids: [],
-        lesson_ids: [],
-      })
-      .select('*')
-      .single();
+    const customCode = params.joinCode?.trim().toUpperCase();
+    if (customCode && !CLASS_CODE_REGEX.test(customCode)) {
+      throw new Error(
+        'Sinif kodu 5 simvoldan ibarət olmalıdır (yalnız A–Z hərfləri və 0–9 rəqəmləri, məs: B8A4K).'
+      );
+    }
 
-    if (error) throw new Error(mapSupabaseError(error));
-    return mapClassroom(data as Record<string, unknown>);
+    const maxAttempts = customCode ? 1 : 5;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const classId = safeId('cls');
+      const joinCode = customCode || generate5CharClassCode();
+      const { data, error } = await client
+        .from('classrooms')
+        .insert({
+          id: classId,
+          name: cleanName,
+          grade_level: cleanGrade,
+          subject: cleanSubject,
+          join_code: joinCode,
+          teacher_id: uid,
+          teacher_name: cleanTeacher,
+          lesson_count: 0,
+          student_ids: [],
+          parent_ids: [],
+          member_uids: [uid],
+          student_names: {},
+          assignment_ids: [],
+          quiz_ids: [],
+          lesson_ids: [],
+        })
+        .select('*')
+        .single();
+
+      if (!error) {
+        return mapClassroom(data as Record<string, unknown>);
+      }
+
+      const isDuplicateCode =
+        error.code === '23505' ||
+        error.message?.toLowerCase().includes('duplicate key') ||
+        error.message?.toLowerCase().includes('join_code');
+
+      if (isDuplicateCode) {
+        if (customCode) {
+          throw new Error(
+            `Bu 5 simvollu sinif kodu (${customCode}) artıq başqa sinif tərəfindən istifadə olunur. Fərqli individual kod seçin.`
+          );
+        }
+        continue;
+      }
+
+      throw new Error(mapSupabaseError(error));
+    }
+
+    throw new Error('Unikal sinif kodu yaradıla bilmədi. Zəhmət olmasa yenidən cəhd edin.');
   },
 
-  async joinClassroomByCode(joinCodeInput: string): Promise<string> {
+  async requestJoinClassroom(joinCodeInput: string): Promise<string> {
     const client = requireClient();
     await requireUid();
     const code = joinCodeInput.trim().toUpperCase();
-    if (!/^[A-Z0-9_-]{4,16}$/.test(code)) {
-      throw new Error('Sinif qoşulma kodu düzgün deyil.');
+    if (!/^[A-Z0-9]{5,10}$/.test(code)) {
+      throw new Error('Sinif kodu 5 simvoldan ibarət olmalıdır (məs: B8A4K).');
     }
-    const { data, error } = await client.rpc('join_classroom_by_code', {
+    const { data, error } = await client.rpc('request_join_classroom', {
       p_join_code: code,
     });
     if (error) throw new Error(mapSupabaseError(error));
     return String(data ?? code);
+  },
+
+  async joinClassroomByCode(joinCodeInput: string): Promise<string> {
+    return this.requestJoinClassroom(joinCodeInput);
+  },
+
+  async respondToJoinRequest(requestId: string, approve: boolean): Promise<string> {
+    const client = requireClient();
+    await requireUid();
+    const { data, error } = await client.rpc('respond_to_join_request', {
+      p_request_id: requestId,
+      p_approve: approve,
+    });
+    if (error) throw new Error(mapSupabaseError(error));
+    return String(data ?? (approve ? 'Qəbul edildi' : 'Rədd edildi'));
   },
 
   async addStudentToClassroomByLinkCode(

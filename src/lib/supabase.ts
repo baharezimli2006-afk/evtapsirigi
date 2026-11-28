@@ -241,3 +241,10 @@ export async function signOutSupabase(): Promise<void> {
     await supabaseClient.auth.signOut();
   }
 }
+
+export function isTeacherEduEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return /^[^@\s]+@([a-z0-9-]+\.)*edu(\.[a-z]{2,3})?$/.test(normalized);
+}
+

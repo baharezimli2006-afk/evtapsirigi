@@ -26,6 +26,8 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now()
 );
 
+create unique index if not exists idx_profiles_email_unique on public.profiles (lower(email));
+
 -- ----------------------------------------------------------------------------
 -- 2. TEACHER INVITE CODES (Yalnız server tərəfli SECURITY DEFINER RPC görür)
 -- ----------------------------------------------------------------------------
@@ -83,6 +85,32 @@ create table if not exists public.classrooms (
 
 create index if not exists idx_classrooms_member_uids on public.classrooms using gin (member_uids);
 create index if not exists idx_classrooms_teacher_id on public.classrooms (teacher_id);
+
+-- ----------------------------------------------------------------------------
+-- 4B. CLASSROOM JOIN REQUESTS (Şagird 5 simvollu kodla istək göndərir, müəllim təsdiqləyir)
+-- ----------------------------------------------------------------------------
+create table if not exists public.classroom_join_requests (
+  id text primary key,
+  class_id text not null references public.classrooms(id) on delete cascade,
+  class_name text not null,
+  subject text not null,
+  grade_level text not null,
+  teacher_id uuid not null references public.profiles(id) on delete cascade,
+  student_id uuid not null references public.profiles(id) on delete cascade,
+  student_name text not null,
+  student_email text not null default '',
+  student_grade_level text not null default '',
+  student_link_code text,
+  status text not null default 'PENDING' check (status in ('PENDING', 'APPROVED', 'REJECTED')),
+  created_at_millis bigint not null,
+  responded_at_millis bigint,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (class_id, student_id)
+);
+
+create index if not exists idx_join_requests_teacher_status on public.classroom_join_requests (teacher_id, status);
+create index if not exists idx_join_requests_student_id on public.classroom_join_requests (student_id);
 
 -- ----------------------------------------------------------------------------
 -- 5. LESSONS (5 dərs dövrü)
@@ -360,6 +388,7 @@ set search_path = public
 as $$
 declare
   v_uid uuid := auth.uid();
+  v_user_email text := '';
   v_clean_name text := left(trim(coalesce(p_full_name, '')), 80);
   v_role text := upper(trim(coalesce(p_role, '')));
   v_code text := upper(trim(coalesce(p_teacher_code, '')));
@@ -377,7 +406,18 @@ begin
     raise exception 'Etibarsız istifadəçi rolu seçildi.';
   end if;
 
+  select lower(trim(coalesce(email, ''))) into v_user_email from auth.users where id = v_uid;
+
+  select * into v_profile from public.profiles where id = v_uid;
+  if coalesce(v_profile.role_selected, false) = true then
+    raise exception 'Bu Google hesabı üçün rol artıq təyin edilib (%). Eyni e-poçtla eyni anda başqa rol yaratmaq mümkün deyil.', v_profile.role;
+  end if;
+
   if v_role = 'TEACHER' then
+    if v_user_email !~ '^[^@[:space:]]+@([a-z0-9-]+\.)*edu(\.[a-z]{2,3})?$' then
+      raise exception 'Müəllim qeydiyyatı yalnız .edu və ya .edu.az ilə bitən təhsil e-poçtları üçün mümkündür.';
+    end if;
+
     select * into v_invite_record
     from public.teacher_invite_codes
     where code = v_code and active = true
@@ -393,8 +433,6 @@ begin
   end if;
 
   perform set_config('app.allow_role_mutation', 'on', true);
-
-  select * into v_profile from public.profiles where id = v_uid;
 
   if v_role = 'STUDENT' then
     v_link_code := coalesce(v_profile.student_link_code, public.generate_student_link_code());
@@ -529,8 +567,8 @@ begin
 end;
 $$;
 
--- C) Şagirdin qoşulma kodu ilə sinfə daxil olması
-create or replace function public.join_classroom_by_code(p_join_code text)
+-- C) Şagirdin 5 simvollu sinif kodu ilə qoşulma istəyi göndərməsi (Müəllimin icazəsi tələb olunur)
+create or replace function public.request_join_classroom(p_join_code text)
 returns text
 language plpgsql
 security definer
@@ -541,57 +579,201 @@ declare
   v_code text := upper(trim(coalesce(p_join_code, '')));
   v_prof public.profiles%rowtype;
   v_cls public.classrooms%rowtype;
-  v_parents uuid[] := '{}';
-  v_new_members uuid[];
+  v_existing public.classroom_join_requests%rowtype;
+  v_now_millis bigint := (extract(epoch from now()) * 1000)::bigint;
+  v_req_id text;
 begin
   if v_uid is null then
     raise exception 'Giriş tələb olunur.';
   end if;
   select * into v_prof from public.profiles where id = v_uid;
-  if v_prof.role <> 'STUDENT' then
-    raise exception 'Sinif kodu ilə yalnız şagirdlər qoşula bilər.';
+  if not found or v_prof.role <> 'STUDENT' then
+    raise exception 'Sinif kodu ilə yalnız şagirdlər qoşulma istəyi göndərə bilər.';
+  end if;
+  if v_code !~ '^[A-Z0-9]{5,10}$' then
+    raise exception 'Sinif kodu 5 simvoldan ibarət olmalıdır (məs: B8A4K).';
   end if;
 
-  select * into v_cls from public.classrooms where join_code = v_code;
+  select * into v_cls from public.classrooms where upper(join_code) = v_code;
   if not found then
-    raise exception 'Bu qoşulma kodu (%) ilə sinif tapılmadı.', v_code;
+    raise exception 'Bu sinif kodu (%) ilə sinif tapılmadı.', v_code;
   end if;
 
-  select coalesce(parent_ids, '{}') into v_parents
-  from public.student_links
-  where student_id = v_uid;
+  if v_uid = any(v_cls.student_ids) then
+    raise exception 'Siz artıq % (%) sinfinin üzvüsünüz.', v_cls.name, v_cls.subject;
+  end if;
 
-  v_new_members := (select array_agg(distinct x) from unnest(array[v_uid] || coalesce(v_parents, '{}')) as x);
+  select * into v_existing
+  from public.classroom_join_requests
+  where class_id = v_cls.id and student_id = v_uid;
 
-  update public.classrooms
-  set student_ids = (select array_agg(distinct x) from unnest(student_ids || array[v_uid]) as x),
-      parent_ids = (select array_agg(distinct x) from unnest(parent_ids || coalesce(v_parents, '{}')) as x),
-      member_uids = (select array_agg(distinct x) from unnest(member_uids || v_new_members) as x),
-      student_names = student_names || jsonb_build_object(v_uid::text, v_prof.full_name),
-      updated_at = now()
-  where id = v_cls.id;
+  if found then
+    if v_existing.status = 'PENDING' then
+      raise exception '% (%) sinfinə qoşulma istəyiniz artıq göndərilib. Müəllimin icazəsi gözlənilir.', v_cls.name, v_cls.subject;
+    end if;
+    v_req_id := v_existing.id;
+    update public.classroom_join_requests
+    set status = 'PENDING',
+        student_name = v_prof.full_name,
+        student_email = v_prof.email,
+        student_grade_level = coalesce(v_prof.grade_level, ''),
+        student_link_code = v_prof.student_link_code,
+        created_at_millis = v_now_millis,
+        responded_at_millis = null,
+        updated_at = now()
+    where id = v_req_id;
+  else
+    v_req_id := 'req_' || replace(gen_random_uuid()::text, '-', '');
+    insert into public.classroom_join_requests (
+      id, class_id, class_name, subject, grade_level, teacher_id,
+      student_id, student_name, student_email, student_grade_level, student_link_code,
+      status, created_at_millis
+    )
+    values (
+      v_req_id, v_cls.id, v_cls.name, v_cls.subject, v_cls.grade_level, v_cls.teacher_id,
+      v_uid, v_prof.full_name, v_prof.email, coalesce(v_prof.grade_level, ''), v_prof.student_link_code,
+      'PENDING', v_now_millis
+    );
+  end if;
 
-  update public.assignments
-  set member_uids = (select array_agg(distinct x) from unnest(member_uids || v_new_members) as x),
-      updated_at = now()
-  where class_id = v_cls.id;
-
-  update public.lessons
-  set member_uids = (select array_agg(distinct x) from unnest(member_uids || v_new_members) as x),
-      updated_at = now()
-  where class_id = v_cls.id;
-
-  update public.quizzes
-  set member_uids = (select array_agg(distinct x) from unnest(member_uids || v_new_members) as x),
-      updated_at = now()
-  where class_id = v_cls.id;
-
-  update public.student_links
-  set class_ids = (select array_agg(distinct x) from unnest(class_ids || array[v_cls.id]) as x),
-      updated_at = now()
-  where student_id = v_uid;
+  insert into public.notifications (id, recipient_id, sender_id, title, message, type, related_id)
+  values (
+    'ntf_' || replace(gen_random_uuid()::text, '-', ''),
+    v_cls.teacher_id,
+    v_uid,
+    'Yeni sinfə qoşulma istəyi',
+    v_prof.full_name || ' ' || v_cls.name || ' (' || v_cls.subject || ') sinfinə daxil olmaq üçün icazə istəyir.',
+    'CLASSROOM',
+    v_req_id
+  );
 
   return v_cls.name || ' (' || v_cls.subject || ')';
+end;
+$$;
+
+-- Köhnə RPC adı ilə geriyə uyğunluq (birbaşa istək göndərməyə yönləndirir)
+create or replace function public.join_classroom_by_code(p_join_code text)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  return public.request_join_classroom(p_join_code);
+end;
+$$;
+
+-- C2) Müəllimin şagirdin sinfə qoşulma istəyini təsdiqləməsi və ya rədd etməsi
+create or replace function public.respond_to_join_request(p_request_id text, p_approve boolean)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_req public.classroom_join_requests%rowtype;
+  v_cls public.classrooms%rowtype;
+  v_parents uuid[] := '{}';
+  v_new_members uuid[];
+  v_now_millis bigint := (extract(epoch from now()) * 1000)::bigint;
+begin
+  if v_uid is null then
+    raise exception 'Giriş tələb olunur.';
+  end if;
+
+  select * into v_req from public.classroom_join_requests where id = p_request_id;
+  if not found then
+    raise exception 'Qoşulma istəyi tapılmadı.';
+  end if;
+  if v_req.teacher_id <> v_uid then
+    raise exception 'Yalnız sinfin müəllimi qoşulma istəyinə icazə verə bilər.';
+  end if;
+  if v_req.status <> 'PENDING' then
+    raise exception 'Bu qoşulma istəyi artıq cavablandırılıb.';
+  end if;
+
+  select * into v_cls from public.classrooms where id = v_req.class_id;
+  if not found then
+    raise exception 'Sinif tapılmadı.';
+  end if;
+
+  if p_approve then
+    select coalesce(parent_ids, '{}') into v_parents
+    from public.student_links
+    where student_id = v_req.student_id;
+
+    v_new_members := (
+      select array_agg(distinct x)
+      from unnest(array[v_req.student_id] || coalesce(v_parents, '{}')) as x
+    );
+
+    update public.classrooms
+    set student_ids = (select array_agg(distinct x) from unnest(student_ids || array[v_req.student_id]) as x),
+        parent_ids = (select array_agg(distinct x) from unnest(parent_ids || coalesce(v_parents, '{}')) as x),
+        member_uids = (select array_agg(distinct x) from unnest(member_uids || v_new_members) as x),
+        student_names = student_names || jsonb_build_object(v_req.student_id::text, v_req.student_name),
+        updated_at = now()
+    where id = v_cls.id;
+
+    update public.assignments
+    set member_uids = (select array_agg(distinct x) from unnest(member_uids || v_new_members) as x),
+        updated_at = now()
+    where class_id = v_cls.id;
+
+    update public.lessons
+    set member_uids = (select array_agg(distinct x) from unnest(member_uids || v_new_members) as x),
+        updated_at = now()
+    where class_id = v_cls.id;
+
+    update public.quizzes
+    set member_uids = (select array_agg(distinct x) from unnest(member_uids || v_new_members) as x),
+        updated_at = now()
+    where class_id = v_cls.id;
+
+    update public.student_links
+    set class_ids = (select array_agg(distinct x) from unnest(class_ids || array[v_cls.id]) as x),
+        updated_at = now()
+    where student_id = v_req.student_id;
+
+    update public.classroom_join_requests
+    set status = 'APPROVED',
+        responded_at_millis = v_now_millis,
+        updated_at = now()
+    where id = v_req.id;
+
+    insert into public.notifications (id, recipient_id, sender_id, title, message, type, related_id)
+    values (
+      'ntf_' || replace(gen_random_uuid()::text, '-', ''),
+      v_req.student_id,
+      v_uid,
+      'Sinfə qoşulma təsdiqləndi',
+      v_cls.teacher_name || ' sizi ' || v_cls.name || ' (' || v_cls.subject || ') sinfinə qəbul etdi.',
+      'CLASSROOM',
+      v_cls.id
+    );
+
+    return v_req.student_name || ' sinfə qəbul edildi';
+  else
+    update public.classroom_join_requests
+    set status = 'REJECTED',
+        responded_at_millis = v_now_millis,
+        updated_at = now()
+    where id = v_req.id;
+
+    insert into public.notifications (id, recipient_id, sender_id, title, message, type, related_id)
+    values (
+      'ntf_' || replace(gen_random_uuid()::text, '-', ''),
+      v_req.student_id,
+      v_uid,
+      'Sinif istəyi rədd edildi',
+      v_cls.name || ' (' || v_cls.subject || ') sinfinə qoşulma istəyiniz müəllim tərəfindən rədd edildi.',
+      'CLASSROOM',
+      v_req.id
+    );
+
+    return v_req.student_name || ' üzrə istək rədd edildi';
+  end if;
 end;
 $$;
 
@@ -952,6 +1134,7 @@ alter table public.profiles enable row level security;
 alter table public.teacher_invite_codes enable row level security;
 alter table public.student_links enable row level security;
 alter table public.classrooms enable row level security;
+alter table public.classroom_join_requests enable row level security;
 alter table public.lessons enable row level security;
 alter table public.assignments enable row level security;
 alter table public.submissions enable row level security;
@@ -1003,6 +1186,11 @@ create policy "classrooms_update_teacher" on public.classrooms
 drop policy if exists "classrooms_delete_teacher" on public.classrooms;
 create policy "classrooms_delete_teacher" on public.classrooms
   for delete to authenticated using (auth.uid() = teacher_id);
+
+-- CLASSROOM_JOIN_REQUESTS
+drop policy if exists "join_requests_select_teacher_or_student" on public.classroom_join_requests;
+create policy "join_requests_select_teacher_or_student" on public.classroom_join_requests
+  for select to authenticated using (auth.uid() = teacher_id or auth.uid() = student_id);
 
 -- LESSONS
 drop policy if exists "lessons_select_member" on public.lessons;
@@ -1127,6 +1315,7 @@ begin
   alter publication supabase_realtime add table
     public.profiles,
     public.classrooms,
+    public.classroom_join_requests,
     public.lessons,
     public.assignments,
     public.submissions,
@@ -1145,6 +1334,7 @@ grant usage on schema public to anon, authenticated;
 grant select, insert, update on public.profiles to authenticated;
 grant select, update on public.student_links to authenticated;
 grant select, insert, update, delete on public.classrooms to authenticated;
+grant select on public.classroom_join_requests to authenticated;
 grant select, insert, update, delete on public.lessons to authenticated;
 grant select, insert, update, delete on public.assignments to authenticated;
 grant select, insert, update on public.submissions to authenticated;
@@ -1158,7 +1348,9 @@ revoke all on public.quiz_keys from anon;
 
 grant execute on function public.complete_role_setup(text, text, text, text, text, text) to authenticated;
 grant execute on function public.link_parent_to_student(text) to authenticated;
+grant execute on function public.request_join_classroom(text) to authenticated;
 grant execute on function public.join_classroom_by_code(text) to authenticated;
+grant execute on function public.respond_to_join_request(text, boolean) to authenticated;
 grant execute on function public.add_student_by_link_code(text, text) to authenticated;
 grant execute on function public.submit_and_grade_quiz(text, jsonb, bigint) to authenticated;
 grant execute on function public.get_quiz_key_for_display(text) to authenticated;
@@ -1178,5 +1370,16 @@ select
 from auth.users u
 where not exists (select 1 from public.profiles p where p.id = u.id)
 on conflict (id) do nothing;
+
+insert into public.student_links (link_code, student_id, student_name, grade_level)
+select
+  coalesce(p.student_link_code, public.generate_student_link_code()),
+  p.id,
+  p.full_name,
+  coalesce(p.grade_level, '')
+from public.profiles p
+where p.role = 'STUDENT'
+  and not exists (select 1 from public.student_links sl where sl.student_id = p.id)
+on conflict (student_id) do nothing;
 
 notify pgrst, 'reload schema';
