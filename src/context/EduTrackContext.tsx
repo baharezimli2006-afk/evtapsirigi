@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import type { User } from '@supabase/supabase-js';
 import {
   DEMO_PARENT_PROFILE,
   DEMO_STUDENT_PROFILE,
@@ -13,14 +13,14 @@ import {
   INITIAL_DEMO_QUIZ_KEYS,
   INITIAL_DEMO_SUBMISSIONS,
 } from '../data/demoData';
-import { eduTrackRepository } from '../lib/eduTrackRepository';
 import {
-  auth,
-  consumeGoogleRedirectResult,
-  isFirebaseConfigured,
-  signInWithGoogle,
-  signOutFirebase,
-} from '../lib/firebase';
+  consumeOAuthCallbackFromUrl,
+  isSupabaseConfigured,
+  signInWithGoogleOAuth,
+  signOutSupabase,
+  supabase,
+} from '../lib/supabase';
+import { supabaseRepository } from '../lib/supabaseRepository';
 import type {
   AppNavTab,
   Assignment,
@@ -44,7 +44,7 @@ export type AuthScreenState = 'LOADING' | 'SIGNED_OUT' | 'NEEDS_ONBOARDING' | 'R
 
 interface EduTrackContextValue {
   authState: AuthScreenState;
-  firebaseUser: User | null;
+  authUser: User | null;
   profile: UserProfile | null;
   isDemoMode: boolean;
   isBusy: boolean;
@@ -65,7 +65,9 @@ interface EduTrackContextValue {
   unreadNotificationsCount: number;
 
   // Auth & Demo actions
-  loginWithGoogle: () => Promise<void>;
+  preferredOnboardingRole: UserRole;
+  setPreferredOnboardingRole: (role: UserRole) => void;
+  loginWithGoogle: (intendedRole?: UserRole) => Promise<void>;
   enterDemoMode: (role: UserRole) => void;
   switchDemoRole: (role: UserRole) => void;
   exitAppSession: () => Promise<void>;
@@ -78,6 +80,7 @@ interface EduTrackContextValue {
     teacherCode?: string;
     subject?: string;
     gradeLevel?: string;
+    studentJoinClassCode?: string;
     parentChildLinkCode?: string;
   }) => Promise<void>;
   linkParentToStudent: (linkCode: string) => Promise<void>;
@@ -158,9 +161,54 @@ function makeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+const TAB_TO_PATH: Record<AppNavTab, string> = {
+  dashboard: '/',
+  classes: '/sinifler',
+  grading: '/yoxlama',
+  assignments: '/tapsiriqlar',
+  quizzes: '/testler',
+  analytics: '/analitika',
+  calendar: '/teqvim',
+  notifications: '/bildirisler',
+  profile: '/profil',
+};
+
+function pathToTab(pathname: string): AppNavTab {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  switch (clean) {
+    case '/sinifler':
+      return 'classes';
+    case '/yoxlama':
+      return 'grading';
+    case '/tapsiriqlar':
+      return 'assignments';
+    case '/testler':
+      return 'quizzes';
+    case '/analitika':
+      return 'analytics';
+    case '/teqvim':
+      return 'calendar';
+    case '/bildirisler':
+      return 'notifications';
+    case '/profil':
+      return 'profile';
+    default:
+      return 'dashboard';
+  }
+}
+
+function isTabAllowedForRole(tab: AppNavTab, role: UserRole): boolean {
+  if (tab === 'dashboard' || tab === 'calendar' || tab === 'notifications' || tab === 'profile') {
+    return true;
+  }
+  if (role === 'TEACHER') return tab === 'classes' || tab === 'grading';
+  if (role === 'STUDENT') return tab === 'assignments' || tab === 'quizzes' || tab === 'analytics';
+  return false;
+}
+
 export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [authInitialized, setAuthInitialized] = useState(!isFirebaseConfigured);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authInitialized, setAuthInitialized] = useState(!isSupabaseConfigured);
   const [liveProfile, setLiveProfile] = useState<UserProfile | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
 
@@ -190,7 +238,29 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [liveNotifications, setLiveNotifications] = useState<NotificationItem[]>([]);
 
   const [isBusy, setIsBusy] = useState(false);
-  const [activeTab, setActiveTab] = useState<AppNavTab>('dashboard');
+  const [preferredOnboardingRole, setPreferredOnboardingRoleState] = useState<UserRole>(() => {
+    try {
+      const saved = sessionStorage.getItem('edutrack_pending_role');
+      if (saved === 'TEACHER' || saved === 'STUDENT' || saved === 'PARENT') return saved;
+    } catch {
+      // ignore
+    }
+    return 'STUDENT';
+  });
+
+  const setPreferredOnboardingRole = useCallback((role: UserRole) => {
+    setPreferredOnboardingRoleState(role);
+    try {
+      sessionStorage.setItem('edutrack_pending_role', role);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const [activeTab, setActiveTabState] = useState<AppNavTab>(() => {
+    if (typeof window === 'undefined') return 'dashboard';
+    return pathToTab(window.location.pathname);
+  });
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [localDarkMode, setLocalDarkMode] = useState<boolean>(() => {
@@ -206,57 +276,98 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setErrorMessage(null);
   }, []);
 
-  // Auto-dismiss success banners after 4s
   useEffect(() => {
     if (!actionMessage) return;
     const t = window.setTimeout(() => setActionMessage(null), 4000);
     return () => window.clearTimeout(t);
   }, [actionMessage]);
 
-  // Listen to Firebase Auth state
+  // 1. Initialize Supabase Auth & consume Google OAuth callback
   useEffect(() => {
-    if (!isFirebaseConfigured || !auth) {
+    if (!isSupabaseConfigured || !supabase) {
       setAuthInitialized(true);
       return;
     }
-    consumeGoogleRedirectResult().then(({ error }) => {
-      if (error) setErrorMessage(error);
-    });
-    const unsub = onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user);
+
+    let mounted = true;
+
+    const init = async () => {
+      const cb = await consumeOAuthCallbackFromUrl();
+      if (!mounted) return;
+      if (cb.error) {
+        setErrorMessage(cb.error);
+      }
+
+      const { data } = await supabase!.auth.getSession();
+      if (!mounted) return;
+      const sessionUser = cb.user ?? data.session?.user ?? null;
+      setAuthUser(sessionUser);
+      setAuthInitialized(true);
+    };
+
+    init();
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+      const user = session?.user ?? null;
+      setAuthUser(user);
       setAuthInitialized(true);
       if (!user) {
         setLiveProfile(null);
         setProfileLoaded(false);
       }
     });
-    return () => unsub();
+
+    return () => {
+      mounted = false;
+      authSub.subscription.unsubscribe();
+    };
   }, []);
 
-  // Listen to Live User Profile
+  // 2. Auto-fetch or create User Profile on login
   useEffect(() => {
-    if (isDemoMode || !firebaseUser) return;
+    if (isDemoMode || !authUser) return;
+    let active = true;
     setProfileLoaded(false);
-    const unsub = eduTrackRepository.observeUserProfile(
-      firebaseUser.uid,
-      (prof) => {
-        setLiveProfile(prof);
-        setProfileLoaded(true);
-        if (prof) {
-          setLocalDarkMode(prof.darkModeEnabled);
-        }
-      },
-      (err) => {
-        setProfileLoaded(true);
-        setErrorMessage(err.message);
-      }
-    );
-    return () => unsub();
-  }, [firebaseUser, isDemoMode]);
 
-  // Listen to Live Firestore collections once profile is ready
+    supabaseRepository
+      .ensureAndFetchUserProfile(authUser)
+      .then((prof) => {
+        if (!active) return;
+        setLiveProfile(prof);
+        setLocalDarkMode(prof.darkModeEnabled);
+        setProfileLoaded(true);
+      })
+      .catch((err: Error) => {
+        if (!active) return;
+        setErrorMessage(err.message);
+        setProfileLoaded(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authUser, isDemoMode]);
+
+  const refreshLiveData = useCallback(async () => {
+    if (isDemoMode || !authUser) return;
+    try {
+      const dataset = await supabaseRepository.fetchAllLiveData(authUser.id);
+      setLiveClassrooms(dataset.classrooms);
+      setLiveLessons(dataset.lessons);
+      setLiveAssignments(dataset.assignments);
+      setLiveSubmissions(dataset.submissions);
+      setLiveQuizzes(dataset.quizzes);
+      setLiveAttempts(dataset.quizAttempts);
+      setLiveNotifications(dataset.notifications);
+    } catch (err) {
+      setErrorMessage((err as Error).message);
+    }
+  }, [isDemoMode, authUser]);
+
+  // 3. Load live data & subscribe to Supabase Realtime once profile is ready
   useEffect(() => {
-    if (isDemoMode || !liveProfile) {
+    if (isDemoMode || !liveProfile || !liveProfile.roleSelected || !authUser) {
       setLiveClassrooms([]);
       setLiveLessons([]);
       setLiveAssignments([]);
@@ -266,22 +377,19 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setLiveNotifications([]);
       return;
     }
-    const uid = liveProfile.userId;
-    const role = liveProfile.role;
-    const onErr = (err: Error) => setErrorMessage(err.message);
 
-    const unsubs = [
-      eduTrackRepository.observeClassrooms(uid, setLiveClassrooms, onErr),
-      eduTrackRepository.observeLessons(uid, setLiveLessons, onErr),
-      eduTrackRepository.observeAssignments(uid, setLiveAssignments, onErr),
-      eduTrackRepository.observeSubmissionsByRole(uid, role, setLiveSubmissions, onErr),
-      eduTrackRepository.observeQuizzes(uid, setLiveQuizzes, onErr),
-      eduTrackRepository.observeQuizAttemptsByRole(uid, role, setLiveAttempts, onErr),
-      eduTrackRepository.observeNotifications(uid, setLiveNotifications, onErr),
-    ];
+    refreshLiveData();
+    const unsubRealtime = supabaseRepository.subscribeToRealtime(authUser.id, () => {
+      refreshLiveData();
+    });
+    const onFocus = () => refreshLiveData();
+    window.addEventListener('focus', onFocus);
 
-    return () => unsubs.forEach((u) => u());
-  }, [isDemoMode, liveProfile]);
+    return () => {
+      unsubRealtime();
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [isDemoMode, liveProfile, authUser, refreshLiveData]);
 
   const demoProfile: UserProfile = useMemo(() => {
     const base =
@@ -290,10 +398,27 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         : demoRole === 'STUDENT'
           ? DEMO_STUDENT_PROFILE
           : DEMO_PARENT_PROFILE;
-    return { ...base, ...(demoProfileOverrides[demoRole] ?? {}) };
+    return { ...base, roleSelected: true, ...(demoProfileOverrides[demoRole] ?? {}) };
   }, [demoRole, demoProfileOverrides]);
 
-  const profile = isDemoMode ? demoProfile : liveProfile;
+  const enrichedLiveProfile = useMemo<UserProfile | null>(() => {
+    if (!liveProfile) return null;
+    const avatar =
+      liveProfile.photoUrl ||
+      (authUser?.user_metadata?.avatar_url as string | undefined) ||
+      (authUser?.user_metadata?.picture as string | undefined) ||
+      undefined;
+    const authCreatedMs = authUser?.created_at ? Date.parse(authUser.created_at) : undefined;
+    return {
+      ...liveProfile,
+      photoUrl: avatar,
+      createdAtMillis:
+        liveProfile.createdAtMillis ??
+        (authCreatedMs && !Number.isNaN(authCreatedMs) ? authCreatedMs : undefined),
+    };
+  }, [liveProfile, authUser]);
+
+  const profile = isDemoMode ? demoProfile : enrichedLiveProfile;
 
   const darkMode = profile?.darkModeEnabled ?? localDarkMode;
   useEffect(() => {
@@ -308,11 +433,49 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const authState: AuthScreenState = useMemo(() => {
     if (isDemoMode) return 'READY';
     if (!authInitialized) return 'LOADING';
-    if (!firebaseUser) return 'SIGNED_OUT';
+    if (!authUser) return 'SIGNED_OUT';
     if (!profileLoaded) return 'LOADING';
-    if (!liveProfile) return 'NEEDS_ONBOARDING';
+    if (!liveProfile || !liveProfile.roleSelected) return 'NEEDS_ONBOARDING';
     return 'READY';
-  }, [isDemoMode, authInitialized, firebaseUser, profileLoaded, liveProfile]);
+  }, [isDemoMode, authInitialized, authUser, profileLoaded, liveProfile]);
+
+  const setActiveTab = useCallback(
+    (tab: AppNavTab) => {
+      const targetTab =
+        profile && !isTabAllowedForRole(tab, profile.role) ? 'dashboard' : tab;
+      setActiveTabState(targetTab);
+      if (typeof window !== 'undefined') {
+        const nextPath = TAB_TO_PATH[targetTab] || '/';
+        if (window.location.pathname !== nextPath) {
+          window.history.pushState(null, '', nextPath);
+        }
+      }
+    },
+    [profile]
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      const candidate = pathToTab(window.location.pathname);
+      if (profile && !isTabAllowedForRole(candidate, profile.role)) {
+        setActiveTabState('dashboard');
+      } else {
+        setActiveTabState(candidate);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [profile]);
+
+  useEffect(() => {
+    if (authState === 'READY' && profile && !isTabAllowedForRole(activeTab, profile.role)) {
+      setActiveTabState('dashboard');
+      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+        window.history.replaceState(null, '', '/');
+      }
+    }
+  }, [authState, profile, activeTab]);
 
   const classrooms = isDemoMode ? demoClassrooms : liveClassrooms;
   const lessons = isDemoMode ? demoLessons : liveLessons;
@@ -333,20 +496,26 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   // Actions
-  const loginWithGoogle = useCallback(async () => {
-    clearMessages();
-    setIsBusy(true);
-    const res = await signInWithGoogle();
-    setIsBusy(false);
-    if (res.error) setErrorMessage(res.error);
-  }, [clearMessages]);
+  const loginWithGoogle = useCallback(
+    async (intendedRole?: UserRole) => {
+      clearMessages();
+      if (intendedRole) {
+        setPreferredOnboardingRole(intendedRole);
+      }
+      setIsBusy(true);
+      const res = await signInWithGoogleOAuth();
+      setIsBusy(false);
+      if (res.error) setErrorMessage(res.error);
+    },
+    [clearMessages, setPreferredOnboardingRole]
+  );
 
   const enterDemoMode = useCallback(
     (role: UserRole) => {
       clearMessages();
       setDemoRole(role);
       setIsDemoMode(true);
-      setActiveTab('dashboard');
+      setActiveTabState('dashboard');
     },
     [clearMessages]
   );
@@ -356,7 +525,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!isDemoMode) return;
       clearMessages();
       setDemoRole(role);
-      setActiveTab('dashboard');
+      setActiveTabState('dashboard');
     },
     [isDemoMode, clearMessages]
   );
@@ -365,11 +534,18 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     clearMessages();
     if (isDemoMode) {
       setIsDemoMode(false);
-      setActiveTab('dashboard');
+      setActiveTabState('dashboard');
+      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+        window.history.replaceState(null, '', '/');
+      }
       return;
     }
-    await signOutFirebase();
-    setActiveTab('dashboard');
+    await signOutSupabase();
+    setLiveProfile(null);
+    setActiveTabState('dashboard');
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
   }, [isDemoMode, clearMessages]);
 
   const toggleDarkMode = useCallback(async () => {
@@ -384,13 +560,14 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     if (liveProfile) {
       try {
-        await eduTrackRepository.updateUserProfile({
+        const updated = await supabaseRepository.updateUserProfile({
           fullName: liveProfile.fullName,
           subject: liveProfile.subject,
           gradeLevel: liveProfile.gradeLevel,
           notificationsEnabled: liveProfile.notificationsEnabled,
           darkModeEnabled: next,
         });
+        setLiveProfile(updated);
       } catch (err) {
         setErrorMessage((err as Error).message);
       }
@@ -404,14 +581,45 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       teacherCode?: string;
       subject?: string;
       gradeLevel?: string;
+      studentJoinClassCode?: string;
       parentChildLinkCode?: string;
     }) => {
       clearMessages();
       setIsBusy(true);
       try {
-        await eduTrackRepository.registerUserProfile(params);
-        setActiveTab('dashboard');
-        setActionMessage('Profil uğurla yaradıldı!');
+        const updatedProfile = await supabaseRepository.completeRoleSetup({
+          fullName: params.fullName,
+          role: params.role,
+          teacherCode: params.teacherCode,
+          subject: params.subject,
+          gradeLevel: params.gradeLevel,
+          parentChildLinkCode: params.parentChildLinkCode,
+        });
+        setLiveProfile(updatedProfile);
+
+        let extraMsg = '';
+        if (params.role === 'STUDENT' && params.studentJoinClassCode?.trim()) {
+          try {
+            const clsLabel = await supabaseRepository.joinClassroomByCode(
+              params.studentJoinClassCode
+            );
+            extraMsg = ` və ${clsLabel} sinfinə qoşuldunuz`;
+          } catch (joinErr) {
+            setErrorMessage(
+              `Kabinet yaradıldı, lakin sinif kodunda xəta oldu: ${(joinErr as Error).message}`
+            );
+          }
+        }
+        try {
+          sessionStorage.removeItem('edutrack_pending_role');
+        } catch {
+          // ignore
+        }
+        setActiveTabState('dashboard');
+        if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+          window.history.replaceState(null, '', '/');
+        }
+        setActionMessage(`Şəxsi kabinetiniz uğurla yaradıldı${extraMsg}!`);
       } catch (err) {
         setErrorMessage((err as Error).message);
       } finally {
@@ -430,7 +638,12 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsBusy(true);
       try {
-        const studentName = await eduTrackRepository.linkParentToStudent(linkCode);
+        const studentName = await supabaseRepository.linkParentToStudent(linkCode);
+        if (authUser) {
+          const refreshed = await supabaseRepository.ensureAndFetchUserProfile(authUser);
+          setLiveProfile(refreshed);
+        }
+        await refreshLiveData();
         setActionMessage(`${studentName} ilə əlaqə yaradıldı!`);
       } catch (err) {
         setErrorMessage((err as Error).message);
@@ -438,7 +651,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode]
+    [clearMessages, isDemoMode, authUser, refreshLiveData]
   );
 
   const updateProfile = useCallback(
@@ -467,7 +680,8 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsBusy(true);
       try {
-        await eduTrackRepository.updateUserProfile(params);
+        const updated = await supabaseRepository.updateUserProfile(params);
+        setLiveProfile(updated);
         setActionMessage('Profil məlumatları yeniləndi.');
       } catch (err) {
         setErrorMessage((err as Error).message);
@@ -511,7 +725,8 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsBusy(true);
       try {
-        const cls = await eduTrackRepository.createClassroom({ ...params, teacherName });
+        const cls = await supabaseRepository.createClassroom({ ...params, teacherName });
+        await refreshLiveData();
         setActionMessage(`Sinif yaradıldı! Qoşulma kodu: ${cls.joinCode}`);
       } catch (err) {
         setErrorMessage((err as Error).message);
@@ -519,7 +734,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode, profile]
+    [clearMessages, isDemoMode, profile, refreshLiveData]
   );
 
   const joinClassroomByCode = useCallback(
@@ -532,11 +747,8 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsBusy(true);
       try {
-        const label = await eduTrackRepository.joinClassroomByCode({
-          joinCodeInput: joinCode,
-          studentName: profile.fullName,
-          studentLinkCode: profile.studentLinkCode,
-        });
+        const label = await supabaseRepository.joinClassroomByCode(joinCode);
+        await refreshLiveData();
         setActionMessage(`${label} sinfinə qoşuldunuz!`);
       } catch (err) {
         setErrorMessage((err as Error).message);
@@ -544,7 +756,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode, profile]
+    [clearMessages, isDemoMode, profile, refreshLiveData]
   );
 
   const addStudentByLinkCode = useCallback(
@@ -570,10 +782,11 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsBusy(true);
       try {
-        const name = await eduTrackRepository.addStudentToClassroomByLinkCode(
+        const name = await supabaseRepository.addStudentToClassroomByLinkCode(
           classroom,
           studentLinkCode
         );
+        await refreshLiveData();
         setActionMessage(`${name} sinfə əlavə edildi!`);
       } catch (err) {
         setErrorMessage((err as Error).message);
@@ -581,7 +794,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode]
+    [clearMessages, isDemoMode, refreshLiveData]
   );
 
   const logLesson = useCallback(
@@ -623,7 +836,8 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsBusy(true);
       try {
-        const lesson = await eduTrackRepository.logLesson(params);
+        const lesson = await supabaseRepository.logLesson(params);
+        await refreshLiveData();
         setActionMessage(
           lesson.lessonNumber % 5 === 0
             ? `${lesson.lessonNumber}-ci dərs qeyd edildi! Mövzu təkrarı testi aktivdir!`
@@ -635,7 +849,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode]
+    [clearMessages, isDemoMode, refreshLiveData]
   );
 
   const createAssignment = useCallback(
@@ -689,10 +903,11 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsBusy(true);
       try {
-        const count = await eduTrackRepository.createAssignmentForClassrooms({
+        const count = await supabaseRepository.createAssignmentForClassrooms({
           ...params,
           teacherName: profile?.fullName || 'Müəllim',
         });
+        await refreshLiveData();
         setActionMessage(`Tapşırıq ${count} sinfə göndərildi!`);
         return true;
       } catch (err) {
@@ -702,7 +917,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode, profile]
+    [clearMessages, isDemoMode, profile, refreshLiveData]
   );
 
   const submitAssignment = useCallback(
@@ -763,11 +978,11 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsBusy(true);
       try {
-        await eduTrackRepository.submitAssignment({
+        await supabaseRepository.submitAssignment({
           ...params,
           studentName: profile.fullName,
-          studentLinkCode: profile.studentLinkCode,
         });
+        await refreshLiveData();
         setActionMessage('Tapşırıq uğurla təqdim edildi!');
         return true;
       } catch (err) {
@@ -777,7 +992,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode, profile]
+    [clearMessages, isDemoMode, profile, refreshLiveData]
   );
 
   const gradeSubmission = useCallback(
@@ -826,7 +1041,8 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsBusy(true);
       try {
-        await eduTrackRepository.gradeSubmission(params);
+        await supabaseRepository.gradeSubmission(params);
+        await refreshLiveData();
         setActionMessage(
           params.returnForRevision
             ? 'Tapşırıq düzəliş üçün qaytarıldı.'
@@ -840,7 +1056,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode]
+    [clearMessages, isDemoMode, refreshLiveData]
   );
 
   const createQuiz = useCallback(
@@ -900,10 +1116,11 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsBusy(true);
       try {
-        await eduTrackRepository.createQuizWithKeys({
+        await supabaseRepository.createQuizWithKeys({
           ...params,
           teacherName: profile?.fullName || 'Müəllim',
         });
+        await refreshLiveData();
         setActionMessage('Mövzu təkrarı testi dərc edildi!');
         return true;
       } catch (err) {
@@ -913,7 +1130,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode, profile]
+    [clearMessages, isDemoMode, profile, refreshLiveData]
   );
 
   const submitQuiz = useCallback(
@@ -1022,11 +1239,12 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       setIsBusy(true);
       try {
-        const attempt = await eduTrackRepository.submitAndAutoGradeQuiz({
-          ...params,
-          studentName: profile.fullName,
-          studentLinkCode: profile.studentLinkCode,
+        const attempt = await supabaseRepository.submitAndAutoGradeQuiz({
+          quiz: params.quiz,
+          draftAnswers: params.draftAnswers,
+          startedAtMillis: params.startedAtMillis,
         });
+        await refreshLiveData();
         setActionMessage(
           `Test göndərildi! Nəticə: ${attempt.totalScore}/${attempt.maxScore} (${attempt.percentage}%)`
         );
@@ -1038,13 +1256,13 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode, profile, demoQuizKeys]
+    [clearMessages, isDemoMode, profile, demoQuizKeys, refreshLiveData]
   );
 
   const loadQuizKeyIfAvailable = useCallback(
     async (quizId: string): Promise<QuizKey | null> => {
       if (isDemoMode) return demoQuizKeys[quizId] ?? null;
-      return eduTrackRepository.getQuizKeyForDisplay(quizId);
+      return supabaseRepository.getQuizKeyForDisplay(quizId);
     },
     [isDemoMode, demoQuizKeys]
   );
@@ -1068,7 +1286,8 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsBusy(true);
       try {
-        await eduTrackRepository.grantQuizRetry(quizId, studentId);
+        await supabaseRepository.grantQuizRetry(quizId, studentId);
+        await refreshLiveData();
         setActionMessage('Şagirdə yenidən testə giriş icazəsi verildi.');
       } catch (err) {
         setErrorMessage((err as Error).message);
@@ -1076,7 +1295,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode]
+    [clearMessages, isDemoMode, refreshLiveData]
   );
 
   const gradeOpenQuizAttempt = useCallback(
@@ -1102,7 +1321,8 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setIsBusy(true);
       try {
-        await eduTrackRepository.gradeOpenQuizAttempt(attempt, openScore);
+        await supabaseRepository.gradeOpenQuizAttempt(attempt, openScore);
+        await refreshLiveData();
         setActionMessage('Açıq sual balı qeydə alındı.');
         return true;
       } catch (err) {
@@ -1112,7 +1332,7 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setIsBusy(false);
       }
     },
-    [clearMessages, isDemoMode]
+    [clearMessages, isDemoMode, refreshLiveData]
   );
 
   const markNotificationRead = useCallback(
@@ -1124,7 +1344,10 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return;
       }
       try {
-        await eduTrackRepository.markNotificationRead(notificationId);
+        await supabaseRepository.markNotificationRead(notificationId);
+        setLiveNotifications((prev) =>
+          prev.map((n) => (n.id === notificationId ? { ...n, read: true } : n))
+        );
       } catch {
         // ignore
       }
@@ -1139,12 +1362,15 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setDemoNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
       return;
     }
-    await Promise.all(unread.map((n) => eduTrackRepository.markNotificationRead(n.id).catch(() => undefined)));
+    await Promise.all(
+      unread.map((n) => supabaseRepository.markNotificationRead(n.id).catch(() => undefined))
+    );
+    setLiveNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   }, [notifications, isDemoMode]);
 
   const value: EduTrackContextValue = {
     authState,
-    firebaseUser,
+    authUser,
     profile,
     isDemoMode,
     isBusy,
@@ -1162,6 +1388,8 @@ export const EduTrackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     quizAttempts,
     notifications,
     unreadNotificationsCount,
+    preferredOnboardingRole,
+    setPreferredOnboardingRole,
     loginWithGoogle,
     enterDemoMode,
     switchDemoRole,

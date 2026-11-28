@@ -82,7 +82,9 @@ export interface UserProfile {
   userId: string;
   fullName: string;
   email: string;
+  photoUrl?: string;
   role: UserRole;
+  roleSelected?: boolean;
   teacherCode?: string;
   subject?: string;
   gradeLevel?: string;

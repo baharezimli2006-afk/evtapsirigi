@@ -1,17 +1,37 @@
 import React, { useState } from 'react';
-import { BookOpen, GraduationCap, LogOut, ShieldCheck, Users } from 'lucide-react';
+import { BookOpen, CheckCircle2, GraduationCap, LogOut, ShieldCheck, Users } from 'lucide-react';
 import { useEduTrack } from '../../context/EduTrackContext';
 import type { UserRole } from '../../types/models';
 
 export const RoleOnboardingScreen: React.FC = () => {
-  const { firebaseUser, completeOnboarding, exitAppSession, isBusy, errorMessage, clearMessages } =
-    useEduTrack();
+  const {
+    authUser,
+    profile,
+    preferredOnboardingRole,
+    completeOnboarding,
+    exitAppSession,
+    isBusy,
+    errorMessage,
+    clearMessages,
+  } = useEduTrack();
 
-  const [role, setRole] = useState<UserRole>('STUDENT');
-  const [fullName, setFullName] = useState(firebaseUser?.displayName || '');
+  const googleAvatar =
+    profile?.photoUrl ||
+    (authUser?.user_metadata?.avatar_url as string | undefined) ||
+    (authUser?.user_metadata?.picture as string | undefined);
+  const googleName =
+    profile?.fullName ||
+    (authUser?.user_metadata?.full_name as string | undefined) ||
+    (authUser?.user_metadata?.name as string | undefined) ||
+    authUser?.email?.split('@')[0] ||
+    '';
+
+  const [role, setRole] = useState<UserRole>(preferredOnboardingRole);
+  const [fullName, setFullName] = useState(googleName);
   const [teacherCode, setTeacherCode] = useState('');
   const [subject, setSubject] = useState('');
   const [gradeLevel, setGradeLevel] = useState('');
+  const [studentJoinClassCode, setStudentJoinClassCode] = useState('');
   const [parentChildCode, setParentChildCode] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -22,22 +42,23 @@ export const RoleOnboardingScreen: React.FC = () => {
       teacherCode: role === 'TEACHER' ? teacherCode : undefined,
       subject: role === 'TEACHER' ? subject : undefined,
       gradeLevel: role === 'STUDENT' ? gradeLevel : undefined,
+      studentJoinClassCode: role === 'STUDENT' ? studentJoinClassCode : undefined,
       parentChildLinkCode: role === 'PARENT' ? parentChildCode : undefined,
     });
   };
 
   const roles: Array<{ id: UserRole; label: string; desc: string; icon: React.ReactNode }> = [
     {
+      id: 'STUDENT',
+      label: 'Şagird',
+      desc: 'Şəxsi kabinet aç, tapşırıq və testləri işlə',
+      icon: <GraduationCap className="h-5 w-5" />,
+    },
+    {
       id: 'TEACHER',
       label: 'Müəllim',
       desc: 'Sinif yarat, tapşırıq və test ver',
       icon: <BookOpen className="h-5 w-5" />,
-    },
-    {
-      id: 'STUDENT',
-      label: 'Şagird',
-      desc: 'Tapşırıq yüklə, test həll et',
-      icon: <GraduationCap className="h-5 w-5" />,
     },
     {
       id: 'PARENT',
@@ -54,14 +75,11 @@ export const RoleOnboardingScreen: React.FC = () => {
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">
               <ShieldCheck className="h-3.5 w-3.5" />
-              Hesab Quraşdırılması
+              Şəxsi Kabinetin Tamamlanması
             </span>
             <h1 className="mt-3 font-display text-2xl font-extrabold text-slate-900 dark:text-white">
-              Xoş gəlmisiniz! Rolunuzu seçin
+              Xoş gəlmisiniz! Rolunuzu təsdiqləyin
             </h1>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              {firebaseUser?.email} hesabı üçün profilinizi tamamlayın.
-            </p>
           </div>
           <button
             type="button"
@@ -71,6 +89,31 @@ export const RoleOnboardingScreen: React.FC = () => {
             <LogOut className="h-4 w-4" />
             Çıxış
           </button>
+        </div>
+
+        {/* Verified Google Account Banner */}
+        <div className="mt-4 flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 dark:border-emerald-900/70 dark:bg-emerald-950/30">
+          {googleAvatar ? (
+            <img
+              src={googleAvatar}
+              alt={googleName || 'Google profili'}
+              referrerPolicy="no-referrer"
+              className="h-10 w-10 rounded-full object-cover ring-2 ring-emerald-500/30"
+            />
+          ) : (
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-600 font-bold text-white">
+              {(googleName?.[0] || authUser?.email?.[0] || 'G').toUpperCase()}
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Google hesabı Supabase ilə təsdiqləndi
+            </p>
+            <p className="truncate text-xs text-slate-600 dark:text-slate-300">
+              {authUser?.email || profile?.email}
+            </p>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-5">
@@ -140,7 +183,7 @@ export const RoleOnboardingScreen: React.FC = () => {
                   className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm uppercase outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 />
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  Təhlükəsizlik üçün məktəb kodu: <span className="font-mono font-bold">EDU-2026</span>
+                  Müəllim səlahiyyəti serverdə yoxlanılır (məs: <span className="font-mono font-bold">EDU-2026</span>)
                 </p>
               </div>
               <div>
@@ -159,17 +202,31 @@ export const RoleOnboardingScreen: React.FC = () => {
           )}
 
           {role === 'STUDENT' && (
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Sinif (məs: 8A)
-              </label>
-              <input
-                type="text"
-                value={gradeLevel}
-                onChange={(e) => setGradeLevel(e.target.value)}
-                placeholder="8A"
-                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-              />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Sinif (məs: 8A)
+                </label>
+                <input
+                  type="text"
+                  value={gradeLevel}
+                  onChange={(e) => setGradeLevel(e.target.value)}
+                  placeholder="8A"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Müəllimin Sinif Kodu (ixtiyari)
+                </label>
+                <input
+                  type="text"
+                  value={studentJoinClassCode}
+                  onChange={(e) => setStudentJoinClassCode(e.target.value)}
+                  placeholder="Məs: ET4K2M"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm uppercase outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
             </div>
           )}
 
@@ -199,7 +256,7 @@ export const RoleOnboardingScreen: React.FC = () => {
             disabled={isBusy}
             className="w-full rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 disabled:opacity-50"
           >
-            {isBusy ? 'Saxlanılır...' : 'Profili Yarat və Başla'}
+            {isBusy ? 'Kabinet yaradılır...' : 'Şəxsi Kabineti Yarat və Başla'}
           </button>
         </form>
       </div>

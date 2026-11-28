@@ -172,14 +172,32 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           )}
 
           <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
-                {profile?.fullName}
-              </p>
-              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                {profile?.email}
-              </p>
-            </div>
+            <button
+              type="button"
+              onClick={() => handleNavClick('profile')}
+              className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl p-1 text-left transition hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              {profile?.photoUrl ? (
+                <img
+                  src={profile.photoUrl}
+                  alt={profile.fullName}
+                  referrerPolicy="no-referrer"
+                  className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-slate-200 dark:ring-slate-700"
+                />
+              ) : (
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">
+                  {(profile?.fullName?.[0] || profile?.email?.[0] || 'E').toUpperCase()}
+                </span>
+              )}
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                  {profile?.fullName}
+                </p>
+                <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                  {profile?.email}
+                </p>
+              </div>
+            </button>
             <button
               type="button"
               onClick={exitAppSession}
@@ -324,6 +342,25 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               className="rounded-xl p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               {darkMode ? <Sun className="h-5 w-5 text-amber-400" /> : <Moon className="h-5 w-5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNavClick('profile')}
+              aria-label="Profil"
+              className="rounded-full p-0.5 transition hover:ring-2 hover:ring-blue-500/40"
+            >
+              {profile?.photoUrl ? (
+                <img
+                  src={profile.photoUrl}
+                  alt={profile.fullName}
+                  referrerPolicy="no-referrer"
+                  className="h-8 w-8 rounded-full object-cover"
+                />
+              ) : (
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">
+                  {(profile?.fullName?.[0] || profile?.email?.[0] || 'E').toUpperCase()}
+                </span>
+              )}
             </button>
           </div>
         </header>

@@ -5,6 +5,7 @@ import {
   BookOpen,
   CheckCircle2,
   Clipboard,
+  Database,
   GraduationCap,
   Settings2,
   ShieldCheck,
@@ -14,53 +15,52 @@ import {
 } from 'lucide-react';
 import { useEduTrack } from '../../context/EduTrackContext';
 import {
-  clearRuntimeFirebaseConfig,
-  DEFAULT_DATABASE_ID,
-  isFirebaseConfigured,
-  isFirebaseFromRuntimeStorage,
-  parseFirebaseConfigSnippet,
-  saveRuntimeFirebaseConfig,
-} from '../../lib/firebase';
+  clearRuntimeSupabaseConfig,
+  isSupabaseConfigured,
+  isSupabaseFromRuntimeStorage,
+  saveRuntimeSupabaseConfig,
+} from '../../lib/supabase';
 import type { UserRole } from '../../types/models';
 import { Modal } from '../ui/Common';
 
 export const AuthScreen: React.FC = () => {
-  const { loginWithGoogle, enterDemoMode, isBusy, errorMessage, clearMessages } = useEduTrack();
+  const {
+    preferredOnboardingRole,
+    setPreferredOnboardingRole,
+    loginWithGoogle,
+    enterDemoMode,
+    isBusy,
+    errorMessage,
+    clearMessages,
+  } = useEduTrack();
 
   const [setupOpen, setSetupOpen] = useState(false);
-  const [snippet, setSnippet] = useState('');
-  const [apiKey, setApiKey] = useState('');
-  const [authDomain, setAuthDomain] = useState('gen-lang-client-0032998276.firebaseapp.com');
-  const [projectId, setProjectId] = useState('gen-lang-client-0032998276');
-  const [storageBucket, setStorageBucket] = useState('gen-lang-client-0032998276.firebasestorage.app');
-  const [messagingSenderId, setMessagingSenderId] = useState('799480613510');
-  const [appId, setAppId] = useState('');
+  const [supabaseUrl, setSupabaseUrl] = useState('');
+  const [supabaseAnonKey, setSupabaseAnonKey] = useState('');
   const [setupError, setSetupError] = useState<string | null>(null);
   const [copiedVercelEnv, setCopiedVercelEnv] = useState(false);
+  const [copiedRedirect, setCopiedRedirect] = useState(false);
 
-  const handleSnippetChange = (val: string) => {
-    setSnippet(val);
-    const parsed = parseFirebaseConfigSnippet(val);
-    if (parsed.apiKey) setApiKey(parsed.apiKey);
-    if (parsed.authDomain) setAuthDomain(parsed.authDomain);
-    if (parsed.projectId) setProjectId(parsed.projectId);
-    if (parsed.storageBucket) setStorageBucket(parsed.storageBucket);
-    if (parsed.messagingSenderId) setMessagingSenderId(parsed.messagingSenderId);
-    if (parsed.appId) setAppId(parsed.appId);
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const callbackPreview = `${currentOrigin || 'https://sizin-sayt.vercel.app'}/auth/callback`;
+
+  const handleGoogleAction = async (role?: UserRole) => {
+    const targetRole = role ?? preferredOnboardingRole;
+    setPreferredOnboardingRole(targetRole);
+    if (!isSupabaseConfigured) {
+      setSetupOpen(true);
+      return;
+    }
+    await loginWithGoogle(targetRole);
   };
 
   const handleSaveRuntimeConfig = (e: React.FormEvent) => {
     e.preventDefault();
     setSetupError(null);
     try {
-      saveRuntimeFirebaseConfig({
-        apiKey,
-        authDomain,
-        projectId,
-        storageBucket,
-        messagingSenderId,
-        appId,
-        databaseId: DEFAULT_DATABASE_ID,
+      saveRuntimeSupabaseConfig({
+        url: supabaseUrl,
+        anonKey: supabaseAnonKey,
       });
     } catch (err) {
       setSetupError((err as Error).message);
@@ -69,22 +69,53 @@ export const AuthScreen: React.FC = () => {
 
   const handleCopyVercelEnv = async () => {
     const text = [
-      `VITE_FIREBASE_API_KEY=${apiKey || 'BURAYA_API_KEY_YAZIN'}`,
-      `VITE_FIREBASE_AUTH_DOMAIN=${authDomain}`,
-      `VITE_FIREBASE_PROJECT_ID=${projectId}`,
-      `VITE_FIREBASE_STORAGE_BUCKET=${storageBucket}`,
-      `VITE_FIREBASE_MESSAGING_SENDER_ID=${messagingSenderId}`,
-      `VITE_FIREBASE_APP_ID=${appId || 'BURAYA_WEB_APP_ID_YAZIN'}`,
-      `VITE_FIREBASE_DATABASE_ID=${DEFAULT_DATABASE_ID}`,
+      `VITE_SUPABASE_URL=${supabaseUrl || 'https://YOUR_PROJECT_REF.supabase.co'}`,
+      `VITE_SUPABASE_ANON_KEY=${supabaseAnonKey || 'YOUR_SUPABASE_ANON_PUBLIC_KEY'}`,
     ].join('\n');
     try {
       await navigator.clipboard.writeText(text);
       setCopiedVercelEnv(true);
       window.setTimeout(() => setCopiedVercelEnv(false), 2000);
     } catch {
-      // ignore clipboard errors
+      // ignore
     }
   };
+
+  const handleCopyCallback = async () => {
+    try {
+      await navigator.clipboard.writeText(callbackPreview);
+      setCopiedRedirect(true);
+      window.setTimeout(() => setCopiedRedirect(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
+
+  const registrationRoles: Array<{
+    role: UserRole;
+    label: string;
+    hint: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      role: 'STUDENT',
+      label: 'Şagird Qeydiyyatı',
+      hint: 'Siniflərə qoşul, tapşırıq və testləri işlə',
+      icon: <GraduationCap className="h-4 w-4" />,
+    },
+    {
+      role: 'TEACHER',
+      label: 'Müəllim Qeydiyyatı',
+      hint: 'Sinif yarat, tapşırıq paylaş və qiymətləndir',
+      icon: <BookOpen className="h-4 w-4" />,
+    },
+    {
+      role: 'PARENT',
+      label: 'Valideyn Qeydiyyatı',
+      hint: 'Övladının nəticələrini canlı izlə',
+      icon: <Users className="h-4 w-4" />,
+    },
+  ];
 
   const demoCards: Array<{
     role: UserRole;
@@ -141,104 +172,145 @@ export const AuthScreen: React.FC = () => {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {isFirebaseFromRuntimeStorage && (
+            {isSupabaseFromRuntimeStorage && (
               <button
                 type="button"
-                onClick={clearRuntimeFirebaseConfig}
+                onClick={clearRuntimeSupabaseConfig}
                 className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Yerli Firebase Ayarını Sıfırla
+                Yerli Supabase Ayarını Sıfırla
               </button>
             )}
-            <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white/80 px-3.5 py-1.5 text-xs font-semibold text-blue-700 shadow-xs dark:border-blue-800 dark:bg-slate-900/80 dark:text-blue-300">
-              <ShieldCheck className="h-4 w-4" />
-              {isFirebaseConfigured ? 'Firebase Qoşuludur' : 'Demo & Bulud Dəstəyi'}
-            </div>
+            <button
+              type="button"
+              onClick={() => setSetupOpen(true)}
+              className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white/90 px-3.5 py-1.5 text-xs font-semibold text-blue-700 shadow-xs transition hover:bg-blue-50 dark:border-blue-800 dark:bg-slate-900/90 dark:text-blue-300"
+            >
+              <Database className="h-4 w-4" />
+              {isSupabaseConfigured ? 'Supabase & Google Auth Aktivdir' : 'Supabase Bulud Ayarları'}
+            </button>
           </div>
         </header>
 
-        {/* Hero Section */}
+        {/* Hero & Google Registration Section */}
         <div className="grid items-center gap-8 rounded-3xl border border-slate-200/80 bg-white/90 p-6 shadow-xl backdrop-blur-sm md:p-10 lg:grid-cols-12 dark:border-slate-800 dark:bg-slate-900/90">
           <div className="space-y-6 lg:col-span-7">
             <div className="inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">
               <Sparkles className="h-3.5 w-3.5" />
-              Müəllim • Şagird • Valideyn Ekosistemi
+              Supabase + Google OAuth ilə Şəxsi Kabinet
             </div>
             <h1 className="font-display text-3xl leading-tight font-extrabold tracking-tight text-slate-900 sm:text-4xl dark:text-white">
-              Sinifləri, tapşırıqları və{' '}
+              Google hesabınızla{' '}
               <span className="bg-gradient-to-r from-blue-600 to-violet-600 bg-clip-text text-transparent">
-                5 dərsdən bir mövzu təkrarını
+                şəxsi kabinetinizi yaradın
               </span>{' '}
-              vahid məkanda idarə edin
+              və sinifləri idarə edin
             </h1>
             <p className="text-base leading-relaxed text-slate-600 dark:text-slate-300">
-              Müəllimlər üçün elektron qiymətləndirmə və hesabatlar, şagirdlər üçün fayl yükləmə və
-              avtomatik yoxlanılan testlər, valideynlər üçün real vaxtda şəffaf izləmə.
+              Müəllimlər öz Google hesabı ilə sinif və 5-dərs təkrar testləri yaradır, şagirdlər
+              isə parolsuz şəkildə öz hesabları ilə daxil olub tapşırıqları yükləyir və nəticələrini
+              izləyir.
             </p>
 
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {[
-                '5 dərs tamamlandıqda avtomatik təkrar testi',
-                'PDF, DOCX, JPG, PNG tapşırıq qəbulu',
-                '6 müxtəlif sual tipi və vaxt limiti',
-                'CSV və Çap (PDF) hesabat ixracı',
-              ].map((feat) => (
-                <div
-                  key={feat}
-                  className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300"
-                >
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
-                  <span>{feat}</span>
-                </div>
-              ))}
+            {/* Role Selector for Google Registration */}
+            <div className="space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                1. Qeydiyyat rolunu seçin:
+              </p>
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                {registrationRoles.map((item) => {
+                  const active = preferredOnboardingRole === item.role;
+                  return (
+                    <button
+                      key={item.role}
+                      type="button"
+                      onClick={() => setPreferredOnboardingRole(item.role)}
+                      className={`flex flex-col items-start rounded-2xl border p-3 text-left transition ${
+                        active
+                          ? 'border-blue-600 bg-blue-50/90 ring-2 ring-blue-600/20 dark:border-blue-500 dark:bg-blue-950/50'
+                          : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                            active
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {item.icon}
+                        </span>
+                        <span className="font-display text-xs font-bold text-slate-900 dark:text-white">
+                          {item.label}
+                        </span>
+                      </div>
+                      <span className="mt-1.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                        {item.hint}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {errorMessage && (
               <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/70 dark:text-red-200">
                 <span>{errorMessage}</span>
-                <button type="button" onClick={clearMessages} className="ml-3 text-xs font-bold underline">
+                <button
+                  type="button"
+                  onClick={clearMessages}
+                  className="ml-3 text-xs font-bold underline"
+                >
                   Bağla
                 </button>
               </div>
             )}
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              {isFirebaseConfigured ? (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => handleGoogleAction()}
+                className="inline-flex min-h-12 items-center justify-center gap-3 rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700 disabled:opacity-50"
+              >
+                <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="currentColor"
+                    d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81"
+                  />
+                </svg>
+                {isBusy ? 'Google ilə yönləndirilir...' : 'Google ilə daxil ol'}
+              </button>
+
+              {!isSupabaseConfigured && (
                 <button
                   type="button"
-                  disabled={isBusy}
-                  onClick={loginWithGoogle}
-                  className="inline-flex min-h-12 items-center justify-center gap-3 rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700 disabled:opacity-50"
+                  onClick={() => setSetupOpen(true)}
+                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-bold text-slate-800 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
                 >
-                  <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="currentColor"
-                      d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81"
-                    />
-                  </svg>
-                  {isBusy ? 'Daxil olunur...' : 'Google Hesabı ilə Daxil Ol'}
+                  <Settings2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                  Supabase-i Aktivləşdir
                 </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => enterDemoMode('TEACHER')}
-                    className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700"
-                  >
-                    <Sparkles className="h-4 w-4" />
-                    Platformaya Daxil Ol (Demo)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSetupOpen(true)}
-                    className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-slate-800 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
-                  >
-                    <Settings2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                    Canlı Firebase Qoş
-                  </button>
-                </>
               )}
+            </div>
+
+            <div className="grid gap-2 pt-1 sm:grid-cols-2">
+              {[
+                'İlk girişdə avtomatik profil yaradılır',
+                'Müəllim rolu server tərəfli kodla təsdiqlənir',
+                'Row Level Security (RLS) ilə tam məxfilik',
+                'Şagirdlərə unikal ST əlaqə kodu verilir',
+              ].map((feat) => (
+                <div
+                  key={feat}
+                  className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                  <span>{feat}</span>
+                </div>
+              ))}
             </div>
           </div>
 
@@ -310,78 +382,76 @@ export const AuthScreen: React.FC = () => {
         </section>
       </div>
 
-      {/* In-App Firebase Setup Modal */}
+      {/* In-App Supabase Setup Modal */}
       <Modal
         open={setupOpen}
         onClose={() => setSetupOpen(false)}
-        title="Canlı Firebase Bağlantısı"
-        subtitle="Firebase Console-dan aldığınız Veb konfiqurasiyasını yapışdırın və ya Vercel mühit dəyişənlərini kopyalayın"
+        title="Supabase + Google Qeydiyyatını Aktivləşdir"
+        subtitle="Hər istifadəçinin Google hesabı ilə qeydiyyatdan keçməsi üçün Supabase bağlantısı"
         maxWidthClass="max-w-xl"
       >
         <form onSubmit={handleSaveRuntimeConfig} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Firebase `firebaseConfig` kodunu buraya yapışdırın (avtomatik doldurur)
-            </label>
-            <textarea
-              rows={4}
-              value={snippet}
-              onChange={(e) => handleSnippetChange(e.target.value)}
-              placeholder={`const firebaseConfig = {\n  apiKey: "...",\n  authDomain: "...",\n  projectId: "...",\n  appId: "..."\n};`}
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
-            />
+          <div className="space-y-2 rounded-2xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-slate-700 dark:border-blue-900 dark:bg-blue-950/40 dark:text-slate-200">
+            <p className="flex items-center gap-1.5 font-bold text-blue-800 dark:text-blue-300">
+              <ShieldCheck className="h-4 w-4" />
+              Supabase Dashboard-da edilməli addımlar:
+            </p>
+            <ol className="list-decimal space-y-1 pl-4">
+              <li>
+                <strong>SQL Editor</strong> bölməsində layihədəki{' '}
+                <code>supabase/schema.sql</code> faylını icra edin (cədvəllər, RLS və avtomatik
+                profil triggeri yaranır).
+              </li>
+              <li>
+                <strong>Authentication → Providers → Google</strong> bölməsini aktiv edib Google
+                Cloud Client ID / Secret daxil edin.
+              </li>
+              <li>
+                <strong>Authentication → URL Configuration → Redirect URLs</strong> siyahısına bu
+                ünvanı əlavə edin:{' '}
+                <button
+                  type="button"
+                  onClick={handleCopyCallback}
+                  className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-mono font-bold text-blue-700 shadow-xs dark:bg-slate-900 dark:text-blue-300"
+                >
+                  {callbackPreview}
+                  <Clipboard className="h-3 w-3" />
+                  {copiedRedirect && <span className="text-emerald-600">✓</span>}
+                </button>
+              </li>
+            </ol>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-3">
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-                apiKey *
+              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                VITE_SUPABASE_URL *
               </label>
               <input
-                type="text"
+                type="url"
                 required
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="Firebase Web API Key"
-                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                value={supabaseUrl}
+                onChange={(e) => setSupabaseUrl(e.target.value)}
+                placeholder="https://xxxxxxxxxxxx.supabase.co"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
               />
             </div>
+
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-                appId (Web) *
+              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                VITE_SUPABASE_ANON_KEY (yalnız anon public key) *
               </label>
-              <input
-                type="text"
+              <textarea
+                rows={3}
                 required
-                value={appId}
-                onChange={(e) => setAppId(e.target.value)}
-                placeholder="1:799480613510:web:..."
-                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                value={supabaseAnonKey}
+                onChange={(e) => setSupabaseAnonKey(e.target.value)}
+                placeholder="Supabase Project Settings -> API -> anon public key"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
               />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-                projectId *
-              </label>
-              <input
-                type="text"
-                required
-                value={projectId}
-                onChange={(e) => setProjectId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-                authDomain *
-              </label>
-              <input
-                type="text"
-                required
-                value={authDomain}
-                onChange={(e) => setAuthDomain(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-              />
+              <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
+                Təhlükəsizlik: Heç vaxt məxfi <code>service_role</code> açarını buraya yazmayın.
+              </p>
             </div>
           </div>
 

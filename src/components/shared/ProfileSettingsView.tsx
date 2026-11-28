@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { LogOut, Save, UserCircle2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { CalendarDays, LogOut, Mail, Save, ShieldCheck } from 'lucide-react';
 import { useEduTrack } from '../../context/EduTrackContext';
 import { USER_ROLE_LABELS } from '../../types/models';
 import { CopyCodeChip } from '../ui/Common';
@@ -15,7 +15,33 @@ export const ProfileSettingsView: React.FC = () => {
   );
   const [darkModeEnabled, setDarkModeEnabled] = useState(darkMode);
 
+  useEffect(() => {
+    if (!profile) return;
+    setFullName(profile.fullName);
+    setSubject(profile.subject ?? '');
+    setGradeLevel(profile.gradeLevel ?? '');
+    setNotificationsEnabled(profile.notificationsEnabled);
+    setDarkModeEnabled(darkMode);
+  }, [profile, darkMode]);
+
   if (!profile) return null;
+
+  const formattedRegisteredAt = profile.createdAtMillis
+    ? new Intl.DateTimeFormat('az-AZ', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      }).format(new Date(profile.createdAtMillis))
+    : isDemoMode
+      ? 'Demo Sessiya'
+      : 'Bu gün';
+
+  const initials = (profile.fullName || profile.email || 'E')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('');
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,15 +58,35 @@ export const ProfileSettingsView: React.FC = () => {
     <div className="mx-auto max-w-2xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center gap-4">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">
-            <UserCircle2 className="h-8 w-8" />
-          </div>
-          <div>
-            <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
-              {profile.fullName}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {USER_ROLE_LABELS[profile.role]} • {profile.email}
+          {profile.photoUrl ? (
+            <img
+              src={profile.photoUrl}
+              alt={profile.fullName}
+              referrerPolicy="no-referrer"
+              className="h-16 w-16 rounded-2xl object-cover shadow-sm ring-2 ring-blue-500/20"
+            />
+          ) : (
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 font-display text-xl font-extrabold text-white shadow-sm">
+              {initials || 'E'}
+            </div>
+          )}
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+                {profile.fullName}
+              </h2>
+              <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">
+                <ShieldCheck className="h-3 w-3" />
+                {USER_ROLE_LABELS[profile.role]}
+              </span>
+            </div>
+            <p className="flex items-center gap-1.5 truncate text-xs text-slate-500 dark:text-slate-400">
+              <Mail className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{profile.email}</span>
+            </p>
+            <p className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+              <span>Qeydiyyat tarixi: {formattedRegisteredAt}</span>
             </p>
           </div>
         </div>
